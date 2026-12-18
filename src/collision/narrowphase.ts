@@ -1,4 +1,8 @@
-import { collisionDispatch, type Shape, shapeDefs } from '../shapes/shapes';
+import type { Vec3 } from 'math';
+import type { RigidBody } from '../body/rigid-body';
+import { EMPTY_SUB_SHAPE_ID } from '../body/sub-shape';
+import { collisionDispatch, type Shape, ShapeType, shapeDefs } from '../shapes/shapes';
+import { castRayVsTriangleMeshBody } from '../shapes/triangle-mesh';
 import type { CastRayCollector, CastRaySettings } from './cast-ray-vs-shape';
 import type { CastShapeCollector, CastShapeSettings } from './cast-shape-vs-shape';
 import type { CollidePointCollector, CollidePointSettings } from './collide-point-vs-shape';
@@ -20,6 +24,48 @@ export {
     createClosestCastRayCollector,
     createDefaultCastRaySettings,
 } from './cast-ray-vs-shape';
+
+/** casts a ray against a body where it stands. set collector.bodyIdB first. */
+export function castRayVsBody(
+    collector: CastRayCollector,
+    settings: CastRaySettings,
+    origin: Vec3,
+    direction: Vec3,
+    length: number,
+    body: RigidBody,
+): void {
+    const shape = body.shape;
+    const position = body.position;
+    const quaternion = body.quaternion;
+    if (shape.type === ShapeType.TRIANGLE_MESH) {
+        castRayVsTriangleMeshBody(collector, settings, origin, direction, length, shape, position, quaternion);
+        return;
+    }
+    castRayVsShape(
+        collector,
+        settings,
+        origin[0],
+        origin[1],
+        origin[2],
+        direction[0],
+        direction[1],
+        direction[2],
+        length,
+        shape,
+        EMPTY_SUB_SHAPE_ID,
+        0,
+        position[0],
+        position[1],
+        position[2],
+        quaternion[0],
+        quaternion[1],
+        quaternion[2],
+        quaternion[3],
+        1,
+        1,
+        1,
+    );
+}
 
 export function castRayVsShape(
     collector: CastRayCollector,
