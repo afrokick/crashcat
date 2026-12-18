@@ -1,3 +1,5 @@
+import { type Vec3, vec3 } from 'math';
+
 /** f32 machine epsilon (jolt's FLT_EPSILON), not Number.EPSILON which is the f64 one */
 const FLT_EPSILON = 1.1920929e-7;
 
@@ -233,6 +235,149 @@ export function rayFractionToBox3(
     }
 
     return tMin;
+}
+
+/**
+ * A ray segment prepared once per query for many box and triangle tests. Hot traversals hand this
+ * object to {@link preparedRayFractionToBox3} and {@link preparedRayIntersectsTriangle} instead of a
+ * dozen float arguments: V8 boxes every float argument (and a float return value) of a call it does
+ * not inline, and a deep traversal does not get everything inlined.
+ */
+export type PreparedRay = {
+    origin: Vec3;
+    direction: Vec3;
+    /** reciprocals of `direction * length`, see {@link safeReciprocal}; filled by {@link prepareRay} */
+    invDisp: Vec3;
+    length: number;
+    /** largest hit distance still of interest (ray units, at most `length`) */
+    maxT: number;
+    backfaceCulling: boolean;
+};
+
+export function createPreparedRay(): PreparedRay {
+    return {
+        origin: vec3.create(),
+        direction: vec3.create(),
+        invDisp: vec3.create(),
+        length: 0.5,
+        maxT: 0.5,
+        backfaceCulling: false,
+    };
+}
+
+/** fills `invDisp` from `direction` and `length` */
+export function prepareRay(ray: PreparedRay): void {
+    const direction = ray.direction;
+    const length = ray.length;
+    ray.invDisp[0] = safeReciprocal(direction[0] * length);
+    ray.invDisp[1] = safeReciprocal(direction[1] * length);
+    ray.invDisp[2] = safeReciprocal(direction[2] * length);
+}
+
+/** {@link rayFractionToBox3} for a prepared ray and a box stored at `bounds[offset]` .. `bounds[offset + 5]` */
+export function preparedRayFractionToBox3(ray: PreparedRay, bounds: ArrayLike<number>, offset: number): number {
+    const origin = ray.origin;
+    const invDisp = ray.invDisp;
+    let tMin = 0;
+    let tMax = 1;
+    for (let axis = 0; axis < 3; axis++) {
+        const o = origin[axis];
+        const inv = invDisp[axis];
+        const min = bounds[offset + axis];
+        const max = bounds[offset + 3 + axis];
+        if (inv === 0) {
+            // parallel to the slab: the segment stays at the origin, which must lie inside it
+            if (o < min || o > max) return Infinity;
+        } else {
+            const t0 = (min - o) * inv;
+            const t1 = (max - o) * inv;
+            if (t0 < t1) {
+                if (t0 > tMin) tMin = t0;
+                if (t1 < tMax) tMax = t1;
+            } else {
+                if (t1 > tMin) tMin = t1;
+                if (t0 < tMax) tMax = t0;
+            }
+            if (tMax < tMin) return Infinity;
+        }
+    }
+    return tMin;
+}
+
+/**
+ * {@link rayIntersectsTriangle} for a prepared ray and a triangle given by the offsets of its three
+ * vertices in a flat position array. Reads `maxT` and `backfaceCulling` from the ray.
+ */
+export function preparedRayIntersectsTriangle(
+    out: RayIntersectsTriangleResult,
+    ray: PreparedRay,
+    positions: ArrayLike<number>,
+    ia: number,
+    ib: number,
+    ic: number,
+): void {
+    const origin = ray.origin;
+    const direction = ray.direction;
+    const ax = positions[ia];
+    const ay = positions[ia + 1];
+    const az = positions[ia + 2];
+    const e1x = positions[ib] - ax;
+    const e1y = positions[ib + 1] - ay;
+    const e1z = positions[ib + 2] - az;
+    const e2x = positions[ic] - ax;
+    const e2y = positions[ic + 1] - ay;
+    const e2z = positions[ic + 2] - az;
+    const directionX = direction[0];
+    const directionY = direction[1];
+    const directionZ = direction[2];
+
+    const nx = e1y * e2z - e1z * e2y;
+    const ny = e1z * e2x - e1x * e2z;
+    const nz = e1x * e2y - e1y * e2x;
+
+    out.hit = false;
+    out.fraction = 0;
+    out.frontFacing = false;
+
+    let DdN = directionX * nx + directionY * ny + directionZ * nz;
+    let sign: number;
+    if (DdN > 0) {
+        if (ray.backfaceCulling) return;
+        sign = 1;
+    } else if (DdN < 0) {
+        sign = -1;
+        DdN = -DdN;
+    } else {
+        return;
+    }
+
+    const diffx = origin[0] - ax;
+    const diffy = origin[1] - ay;
+    const diffz = origin[2] - az;
+
+    const DdQxE2 =
+        sign *
+        (directionX * (diffy * e2z - diffz * e2y) +
+            directionY * (diffz * e2x - diffx * e2z) +
+            directionZ * (diffx * e2y - diffy * e2x));
+    if (DdQxE2 < 0) return;
+
+    const DdE1xQ =
+        sign *
+        (directionX * (e1y * diffz - e1z * diffy) +
+            directionY * (e1z * diffx - e1x * diffz) +
+            directionZ * (e1x * diffy - e1y * diffx));
+    if (DdE1xQ < 0) return;
+
+    if (DdQxE2 + DdE1xQ > DdN) return;
+
+    const QdN = -sign * (diffx * nx + diffy * ny + diffz * nz);
+    if (QdN < 0) return;
+    if (QdN > DdN * ray.maxT) return;
+
+    out.hit = true;
+    out.fraction = QdN / DdN / ray.length;
+    out.frontFacing = sign < 0;
 }
 
 /**

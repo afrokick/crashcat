@@ -1,4 +1,4 @@
-import { type Mat4, mat4, quat, type Vec3, vec3 } from 'math';
+import { type Mat4, mat4, type Quat, quat, type Vec3, vec3 } from 'math';
 import { type Box3, box3, triangle3 } from 'math/shapes';
 import type { MassProperties } from '../body/mass-properties';
 import * as subShape from '../body/sub-shape';
@@ -20,14 +20,15 @@ import {
     reversedCastShapeVsShape,
 } from '../collision/cast-shape-vs-shape';
 import {
+    createPreparedRay,
     createRayIntersectsTriangleResult,
     FLT_MIN,
     INITIAL_EARLY_OUT_FRACTION,
+    preparedRayFractionToBox3,
+    preparedRayIntersectsTriangle,
+    prepareRay,
     rayDistanceToBox3,
-    rayFractionToBox3,
     rayHitsBox3,
-    rayIntersectsTriangle,
-    safeReciprocal,
 } from '../collision/cast-utils';
 import { computeBarycentricCoordinates3d, createBarycentricCoordinatesResult } from '../collision/closest-points';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
@@ -258,9 +259,8 @@ function getSupportingFace(ioResult: SupportingFaceResult, _direction: Vec3, sha
 /* cast ray */
 
 const _castRayVsTriangleMesh_quat = /* @__PURE__ */ quat.create();
-const _castRayVsTriangleMesh_rayOriginLocal = /* @__PURE__ */ vec3.create();
-const _castRayVsTriangleMesh_rayDirectionLocal = /* @__PURE__ */ vec3.create();
 const _castRayVsTriangleMesh_invQuat = /* @__PURE__ */ quat.create();
+const _castRayVsTriangleMesh_ray = /* @__PURE__ */ createPreparedRay();
 const _castRayVsTriangleMesh_hitResult = /* @__PURE__ */ createRayIntersectsTriangleResult();
 const _castRayVsTriangleMesh_stackNodes: number[] = [];
 const _castRayVsTriangleMesh_stackDist: number[] = [];
@@ -291,6 +291,62 @@ function castRayVsTriangleMesh(
     scaleY: number,
     scaleZ: number,
 ): void {
+    // transform the ray into the mesh's unscaled local space: rigid inverse, then divide origin and
+    // direction by the scale. the bvh and the vertices are unscaled, so nothing is scaled per
+    // triangle; the hit parameter t is unchanged by rescaling origin and direction together, so the
+    // fraction needs no correction either (jolt: ScaledShape::CastRay)
+    const ray = _castRayVsTriangleMesh_ray;
+    const localOrigin = ray.origin;
+    const localDirection = ray.direction;
+    quat.set(_castRayVsTriangleMesh_quat, quatX, quatY, quatZ, quatW);
+    quat.conjugate(_castRayVsTriangleMesh_invQuat, _castRayVsTriangleMesh_quat);
+    vec3.set(localOrigin, originX - posX, originY - posY, originZ - posZ);
+    vec3.transformQuat(localOrigin, localOrigin, _castRayVsTriangleMesh_invQuat);
+    vec3.set(localDirection, directionX, directionY, directionZ);
+    vec3.transformQuat(localDirection, localDirection, _castRayVsTriangleMesh_invQuat);
+    localOrigin[0] /= scaleX;
+    localOrigin[1] /= scaleY;
+    localOrigin[2] /= scaleZ;
+    localDirection[0] /= scaleX;
+    localDirection[1] /= scaleY;
+    localDirection[2] /= scaleZ;
+    ray.length = length;
+    castLocalRayVsTriangleMesh(collector, settings, shape, subShapeId, subShapeIdBits);
+}
+
+/**
+ * {@link castRayVsTriangleMesh} for a mesh body where it stands (unscaled): reads the ray and the
+ * pose from their vectors instead of taking them as twenty floats
+ */
+export function castRayVsTriangleMeshBody(
+    collector: CastRayCollector,
+    settings: CastRaySettings,
+    origin: Vec3,
+    direction: Vec3,
+    length: number,
+    shape: TriangleMeshShape,
+    position: Vec3,
+    quaternion: Quat,
+): void {
+    const ray = _castRayVsTriangleMesh_ray;
+    const localOrigin = ray.origin;
+    const localDirection = ray.direction;
+    quat.conjugate(_castRayVsTriangleMesh_invQuat, quaternion);
+    vec3.subtract(localOrigin, origin, position);
+    vec3.transformQuat(localOrigin, localOrigin, _castRayVsTriangleMesh_invQuat);
+    vec3.transformQuat(localDirection, direction, _castRayVsTriangleMesh_invQuat);
+    ray.length = length;
+    castLocalRayVsTriangleMesh(collector, settings, shape, EMPTY_SUB_SHAPE_ID, 0);
+}
+
+/** walks the bvh with the ray already in the mesh's unscaled local space, in _castRayVsTriangleMesh_ray */
+function castLocalRayVsTriangleMesh(
+    collector: CastRayCollector,
+    settings: CastRaySettings,
+    shape: TriangleMeshShape,
+    subShapeId: number,
+    subShapeIdBits: number,
+): void {
     const buffer = shape.bvh.buffer;
     const meshData = shape.data;
 
@@ -299,42 +355,14 @@ function castRayVsTriangleMesh(
         return;
     }
 
-    // transform the ray into the mesh's unscaled local space: rigid inverse, then divide origin and
-    // direction by the scale. the bvh and the vertices are unscaled, so nothing is scaled per
-    // triangle; the hit parameter t is unchanged by rescaling origin and direction together, so the
-    // fraction needs no correction either (jolt: ScaledShape::CastRay)
-    quat.set(_castRayVsTriangleMesh_quat, quatX, quatY, quatZ, quatW);
-    quat.conjugate(_castRayVsTriangleMesh_invQuat, _castRayVsTriangleMesh_quat);
-
-    vec3.set(_castRayVsTriangleMesh_rayOriginLocal, originX - posX, originY - posY, originZ - posZ);
-    vec3.transformQuat(
-        _castRayVsTriangleMesh_rayOriginLocal,
-        _castRayVsTriangleMesh_rayOriginLocal,
-        _castRayVsTriangleMesh_invQuat,
-    );
-    vec3.set(_castRayVsTriangleMesh_rayDirectionLocal, directionX, directionY, directionZ);
-    vec3.transformQuat(
-        _castRayVsTriangleMesh_rayDirectionLocal,
-        _castRayVsTriangleMesh_rayDirectionLocal,
-        _castRayVsTriangleMesh_invQuat,
-    );
-
-    const localOriginX = _castRayVsTriangleMesh_rayOriginLocal[0] / scaleX;
-    const localOriginY = _castRayVsTriangleMesh_rayOriginLocal[1] / scaleY;
-    const localOriginZ = _castRayVsTriangleMesh_rayOriginLocal[2] / scaleZ;
-    const localDirX = _castRayVsTriangleMesh_rayDirectionLocal[0] / scaleX;
-    const localDirY = _castRayVsTriangleMesh_rayDirectionLocal[1] / scaleY;
-    const localDirZ = _castRayVsTriangleMesh_rayDirectionLocal[2] / scaleZ;
-
-    // reciprocals of the local displacement, once per query, for the fraction-space slab tests
-    const invDispX = safeReciprocal(localDirX * length);
-    const invDispY = safeReciprocal(localDirY * length);
-    const invDispZ = safeReciprocal(localDirZ * length);
+    const ray = _castRayVsTriangleMesh_ray;
+    const length = ray.length;
+    prepareRay(ray);
 
     // a mirrored scale needs no winding fix-up: the ray was mirrored into local space with the
     // mesh, so the local front-face test already answers for the world-space surface side
     // (jolt: ScaledShape::CastRay rescales the ray and casts against the inner shape as is)
-    const backfaceCulling = !settings.collideWithBackfacesTriangles;
+    ray.backfaceCulling = !settings.collideWithBackfacesTriangles;
 
     const positions = meshData.positions;
     const triangleBuffer = meshData.triangleBuffer;
@@ -344,7 +372,7 @@ function castRayVsTriangleMesh(
     // test gets the same bound in ray units, clamped to the ray length: the initial early-out sits
     // a hair above 1 so that a hit at the very end still counts, but nothing beyond the segment may
     let earlyOut = collector.earlyOutFraction;
-    let maxT = earlyOut < 1 ? earlyOut * length : length;
+    ray.maxT = earlyOut < 1 ? earlyOut * length : length;
 
     let foundHit = false;
     let stackSize = 0;
@@ -381,27 +409,7 @@ function castRayVsTriangleMesh(
 
                 // note: no per-triangle aabb test, the bvh node aabb already provides tight culling
                 // and the ray x triangle test is cheap next to gjk/epa or a shape cast
-                rayIntersectsTriangle(
-                    _castRayVsTriangleMesh_hitResult,
-                    localOriginX,
-                    localOriginY,
-                    localOriginZ,
-                    localDirX,
-                    localDirY,
-                    localDirZ,
-                    length,
-                    maxT,
-                    positions[ia],
-                    positions[ia + 1],
-                    positions[ia + 2],
-                    positions[ib],
-                    positions[ib + 1],
-                    positions[ib + 2],
-                    positions[ic],
-                    positions[ic + 1],
-                    positions[ic + 2],
-                    backfaceCulling,
-                );
+                preparedRayIntersectsTriangle(_castRayVsTriangleMesh_hitResult, ray, positions, ia, ib, ic);
 
                 // the triangle test already rejected anything beyond maxT
                 if (_castRayVsTriangleMesh_hitResult.hit) {
@@ -423,7 +431,7 @@ function castRayVsTriangleMesh(
                     collector.addHit(_castRayVsTriangleMesh_hit);
 
                     earlyOut = collector.earlyOutFraction;
-                    maxT = earlyOut < 1 ? earlyOut * length : length;
+                    ray.maxT = earlyOut < 1 ? earlyOut * length : length;
                 }
             }
         } else {
@@ -432,34 +440,8 @@ function castRayVsTriangleMesh(
             const leftOffset = bvh.nodeLeft(nodeOffset);
             const rightOffset = bvh.nodeRight(buffer, nodeOffset);
 
-            const leftDist = rayFractionToBox3(
-                localOriginX,
-                localOriginY,
-                localOriginZ,
-                invDispX,
-                invDispY,
-                invDispZ,
-                buffer[leftOffset + bvh.NODE_MIN_X],
-                buffer[leftOffset + bvh.NODE_MIN_Y],
-                buffer[leftOffset + bvh.NODE_MIN_Z],
-                buffer[leftOffset + bvh.NODE_MAX_X],
-                buffer[leftOffset + bvh.NODE_MAX_Y],
-                buffer[leftOffset + bvh.NODE_MAX_Z],
-            );
-            const rightDist = rayFractionToBox3(
-                localOriginX,
-                localOriginY,
-                localOriginZ,
-                invDispX,
-                invDispY,
-                invDispZ,
-                buffer[rightOffset + bvh.NODE_MIN_X],
-                buffer[rightOffset + bvh.NODE_MIN_Y],
-                buffer[rightOffset + bvh.NODE_MIN_Z],
-                buffer[rightOffset + bvh.NODE_MAX_X],
-                buffer[rightOffset + bvh.NODE_MAX_Y],
-                buffer[rightOffset + bvh.NODE_MAX_Z],
-            );
+            const leftDist = preparedRayFractionToBox3(ray, buffer, leftOffset);
+            const rightDist = preparedRayFractionToBox3(ray, buffer, rightOffset);
 
             if (leftDist <= rightDist) {
                 if (rightDist < earlyOut) {

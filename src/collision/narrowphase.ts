@@ -1,7 +1,8 @@
 import type { Vec3 } from 'math';
 import type { RigidBody } from '../body/rigid-body';
 import { EMPTY_SUB_SHAPE_ID } from '../body/sub-shape';
-import { collisionDispatch, type Shape, shapeDefs } from '../shapes/shapes';
+import { collisionDispatch, type Shape, ShapeType, shapeDefs } from '../shapes/shapes';
+import { castRayVsTriangleMeshBody } from '../shapes/triangle-mesh';
 import type { CastRayCollector, CastRaySettings } from './cast-ray-vs-shape';
 import type { CastShapeCollector, CastShapeSettings } from './cast-shape-vs-shape';
 import type { CollidePointCollector, CollidePointSettings } from './collide-point-vs-shape';
@@ -33,8 +34,13 @@ export function castRayVsBody(
     length: number,
     body: RigidBody,
 ): void {
+    const shape = body.shape;
     const position = body.position;
     const quaternion = body.quaternion;
+    if (shape.type === ShapeType.TRIANGLE_MESH) {
+        castRayVsTriangleMeshBody(collector, settings, origin, direction, length, shape, position, quaternion);
+        return;
+    }
     castRayVsShape(
         collector,
         settings,
@@ -45,7 +51,7 @@ export function castRayVsBody(
         direction[1],
         direction[2],
         length,
-        body.shape,
+        shape,
         EMPTY_SUB_SHAPE_ID,
         0,
         position[0],

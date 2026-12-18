@@ -10,7 +10,7 @@ import {
     type CastShapeSettings,
     type CollideShapeCollector,
     type CollideShapeSettings,
-    castRayVsShape,
+    castRayVsBody,
     castShapeVsShape,
     collidePointVsShape,
     collideShapeVsShape,
@@ -35,30 +35,7 @@ const CastRayBodyVisitor = {
 
         collector.bodyIdB = body.id;
 
-        castRayVsShape(
-            collector,
-            settings,
-            origin[0],
-            origin[1],
-            origin[2],
-            direction[0],
-            direction[1],
-            direction[2],
-            maxDistance,
-            body.shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            body.position[0],
-            body.position[1],
-            body.position[2],
-            body.quaternion[0],
-            body.quaternion[1],
-            body.quaternion[2],
-            body.quaternion[3],
-            1,
-            1,
-            1,
-        );
+        castRayVsBody(collector, settings, origin, direction, maxDistance, body);
 
         this.shouldExit = collector.shouldEarlyOut();
         // surface the collector's shrinking early-out fraction so the broadphase can prune nodes
