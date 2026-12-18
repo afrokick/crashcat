@@ -372,7 +372,9 @@ export function create(o: ConvexHullShapeSettings): ConvexHullShape {
         // for each plane, find the furthest point behind it (hull thickness in that direction)
         for (const plane of planes) {
             let maxDist = 0;
-            const [nx, ny, nz] = plane.normal;
+            const nx = plane.normal[0];
+            const ny = plane.normal[1];
+            const nz = plane.normal[2];
             for (let i = 0; i < pointPositions.length; i += 3) {
                 // point is always behind plane (hull is convex), so negate signed distance
                 const dist = -(nx * pointPositions[i] + ny * pointPositions[i + 1] + nz * pointPositions[i + 2] + plane.constant);

@@ -89,14 +89,18 @@ function calculateInverseEffectiveMass(
     bodyB: RigidBody,
     worldSpaceAxis: Vec3,
 ): number {
-    const [ax, ay, az] = worldSpaceAxis;
+    const ax = worldSpaceAxis[0];
+    const ay = worldSpaceAxis[1];
+    const az = worldSpaceAxis[2];
 
     // calculate I^-1 * axis for both bodies
     let i1x: number, i1y: number, i1z: number;
 
     if (bodyA.motionType === MotionType.DYNAMIC) {
         multiplyWorldSpaceInverseInertiaByVector(_calc_invI1_Axis, bodyA.motionProperties, bodyA.quaternion, worldSpaceAxis);
-        [i1x, i1y, i1z] = _calc_invI1_Axis;
+        i1x = _calc_invI1_Axis[0];
+        i1y = _calc_invI1_Axis[1];
+        i1z = _calc_invI1_Axis[2];
         part.invI1_Axis[0] = i1x;
         part.invI1_Axis[1] = i1y;
         part.invI1_Axis[2] = i1z;
@@ -110,7 +114,9 @@ function calculateInverseEffectiveMass(
     let i2x: number, i2y: number, i2z: number;
     if (bodyB.motionType === MotionType.DYNAMIC) {
         multiplyWorldSpaceInverseInertiaByVector(_calc_invI2_Axis, bodyB.motionProperties, bodyB.quaternion, worldSpaceAxis);
-        [i2x, i2y, i2z] = _calc_invI2_Axis;
+        i2x = _calc_invI2_Axis[0];
+        i2y = _calc_invI2_Axis[1];
+        i2z = _calc_invI2_Axis[2];
         part.invI2_Axis[0] = i2x;
         part.invI2_Axis[1] = i2y;
         part.invI2_Axis[2] = i2z;
