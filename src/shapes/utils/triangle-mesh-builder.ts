@@ -18,8 +18,8 @@ import {
 
 /** settings for building a triangle mesh */
 export type TriangleMeshBuilderSettings = {
-    positions: number[];
-    indices: number[];
+    positions: ArrayLike<number>;
+    indices: ArrayLike<number>;
     /**
      * Optional per-triangle material indices.
      * Length should match number of triangles (indices.length / 3).
@@ -225,7 +225,7 @@ export function buildTriangleMesh(settings: TriangleMeshBuilderSettings): Triang
 
 const WELD_GRID_INV = 1e8; // 1 / 1e-8
 
-function deduplicateVertices(inputPositions: number[]): {
+function deduplicateVertices(inputPositions: ArrayLike<number>): {
     positions: number[];
     indexMap: number[];
 } {
