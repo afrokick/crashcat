@@ -374,10 +374,22 @@ function castLocalRayVsTriangleMesh(
     let earlyOut = collector.earlyOutFraction;
     ray.maxT = earlyOut < 1 ? earlyOut * length : length;
 
+    // a mesh that knows its layout (a height field) can name the one leaf holding every possible
+    // hit of the ray; the walk then starts there, with the same bounds test, order and sub shape ids
+    const rayLeaf = shape.bvh.rayLeaf;
+    let startNode = 0;
+    let startDistance = -Infinity; // root always visited
+    if (rayLeaf !== undefined && length > 0) {
+        const origin = ray.origin;
+        const direction = ray.direction;
+        startNode = rayLeaf(origin[0], origin[2], origin[0] + direction[0] * length, origin[2] + direction[2] * length);
+        if (startNode !== 0) startDistance = preparedRayFractionToBox3(ray, buffer, startNode);
+    }
+
     let foundHit = false;
     let stackSize = 0;
-    _castRayVsTriangleMesh_stackNodes[stackSize] = 0;
-    _castRayVsTriangleMesh_stackDist[stackSize] = -Infinity; // root always visited
+    _castRayVsTriangleMesh_stackNodes[stackSize] = startNode;
+    _castRayVsTriangleMesh_stackDist[stackSize] = startDistance;
     stackSize++;
 
     while (stackSize > 0) {
