@@ -406,3 +406,15 @@ describe('sphere cast vs triangle mesh: edge and vertex hits', () => {
         expect(Math.abs(hit.normal[1])).toBeCloseTo(1, 6);
     });
 });
+
+describe('triangleMesh.create input arrays', () => {
+    test('typed arrays build the same mesh as plain arrays', () => {
+        const positions = [0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0.5, 1, 0.5];
+        const indices = [0, 2, 1, 1, 2, 3, 0, 1, 4, 1, 3, 4];
+        const plain = triangleMesh.create({ positions, indices });
+        const typed = triangleMesh.create({ positions: new Float32Array(positions), indices: new Uint32Array(indices) });
+        expect(typed.data.positions).toEqual(plain.data.positions);
+        expect(typed.data.triangleBuffer).toEqual(plain.data.triangleBuffer);
+        expect(typed.bvh.buffer).toEqual(plain.bvh.buffer);
+    });
+});
