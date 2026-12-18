@@ -1111,8 +1111,13 @@ export function getVelocityAtPointCOM(out: Vec3, body: RigidBody, pointRelativeT
     if (body.motionType !== MotionType.STATIC) {
         const motionProperties = body.motionProperties;
 
-        const [avX, avY, avZ] = motionProperties.angularVelocity;
-        const [rX, rY, rZ] = pointRelativeToCOM;
+        const av = motionProperties.angularVelocity;
+        const avX = av[0];
+        const avY = av[1];
+        const avZ = av[2];
+        const rX = pointRelativeToCOM[0];
+        const rY = pointRelativeToCOM[1];
+        const rZ = pointRelativeToCOM[2];
 
         // v_point = v_linear + ω × r
 
