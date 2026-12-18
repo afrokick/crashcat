@@ -13,7 +13,14 @@
 import { type Vec3, vec3 } from 'math';
 import { type Box3, box3 } from 'math/shapes';
 import type { RigidBody } from '../body/rigid-body';
-import { rayDistanceToBox3, rayFractionToBox3, safeReciprocal } from '../collision/cast-utils';
+import {
+    createPreparedRay,
+    preparedRayFractionToBox3,
+    prepareRay,
+    rayDistanceToBox3,
+    rayFractionToBox3,
+    safeReciprocal,
+} from '../collision/cast-utils';
 import type { Filter } from '../filter';
 import * as filter from '../filter';
 import type { World } from '../world';
@@ -1117,6 +1124,8 @@ export function walk(world: World, dbvt: DBVT, visitor: BodyVisitor): void {
     }
 }
 
+const _castRay_ray = /* @__PURE__ */ createPreparedRay();
+
 export function castRay(
     world: World,
     dbvt: DBVT,
@@ -1131,14 +1140,12 @@ export function castRay(
     const topo = dbvt.topo;
     const bounds = dbvt.bounds;
 
-    const originX = origin[0];
-    const originY = origin[1];
-    const originZ = origin[2];
-
-    // reciprocals of the displacement, once per query, for the fraction-space slab tests
-    const invDispX = safeReciprocal(direction[0] * length);
-    const invDispY = safeReciprocal(direction[1] * length);
-    const invDispZ = safeReciprocal(direction[2] * length);
+    // the ray with the reciprocals of its displacement, once per query, for the fraction-space slab tests
+    const ray = _castRay_ray;
+    vec3.copy(ray.origin, origin);
+    vec3.copy(ray.direction, direction);
+    ray.length = length;
+    prepareRay(ray);
 
     // closest-hit fraction so far; any node whose fat-AABB entry fraction is >= this can't hold a
     // closer hit and is pruned. both are normalized to [0, 1] of the ray length. visitors that don't
@@ -1148,20 +1155,7 @@ export function castRay(
     let stackSize = 0;
     _castStackNode[stackSize] = dbvt.root;
     const rootB = dbvt.root * STRIDE_BOUNDS;
-    _castStackDist[stackSize] = rayFractionToBox3(
-        originX,
-        originY,
-        originZ,
-        invDispX,
-        invDispY,
-        invDispZ,
-        bounds[rootB],
-        bounds[rootB + 1],
-        bounds[rootB + 2],
-        bounds[rootB + 3],
-        bounds[rootB + 4],
-        bounds[rootB + 5],
-    );
+    _castStackDist[stackSize] = preparedRayFractionToBox3(ray, bounds, rootB);
     stackSize++;
 
     while (stackSize > 0) {
@@ -1183,35 +1177,9 @@ export function castRay(
             const right = topo[nodeIndex * STRIDE_TOPO + T_RIGHT];
 
             const lb = left * STRIDE_BOUNDS;
-            const leftDist = rayFractionToBox3(
-                originX,
-                originY,
-                originZ,
-                invDispX,
-                invDispY,
-                invDispZ,
-                bounds[lb],
-                bounds[lb + 1],
-                bounds[lb + 2],
-                bounds[lb + 3],
-                bounds[lb + 4],
-                bounds[lb + 5],
-            );
+            const leftDist = preparedRayFractionToBox3(ray, bounds, lb);
             const rb = right * STRIDE_BOUNDS;
-            const rightDist = rayFractionToBox3(
-                originX,
-                originY,
-                originZ,
-                invDispX,
-                invDispY,
-                invDispZ,
-                bounds[rb],
-                bounds[rb + 1],
-                bounds[rb + 2],
-                bounds[rb + 3],
-                bounds[rb + 4],
-                bounds[rb + 5],
-            );
+            const rightDist = preparedRayFractionToBox3(ray, bounds, rb);
 
             // push in reverse order (furthest first) so closest is popped first
             if (leftDist < rightDist) {
@@ -1266,20 +1234,7 @@ export function castRay(
         }
 
         // ray-aabb test on body bounds: a finite entry fraction is a hit, and goes to the visitor
-        const entry = rayFractionToBox3(
-            originX,
-            originY,
-            originZ,
-            invDispX,
-            invDispY,
-            invDispZ,
-            body.aabb[0],
-            body.aabb[1],
-            body.aabb[2],
-            body.aabb[3],
-            body.aabb[4],
-            body.aabb[5],
-        );
+        const entry = preparedRayFractionToBox3(ray, body.aabb, 0);
         if (entry === Infinity) continue;
 
         // visit
