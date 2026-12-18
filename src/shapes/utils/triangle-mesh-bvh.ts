@@ -64,6 +64,8 @@ export type BvhBuildSettings = {
 export type TriangleMeshBVH = {
     /** packed node data */
     buffer: number[];
+    /** for an unscaled mesh, the one leaf that holds every possible hit of a ray, or 0 for a full traversal */
+    rayLeaf?: (x: number, z: number, endX: number, endZ: number) => number;
 };
 
 /** get triangle start index (leaf only) */
