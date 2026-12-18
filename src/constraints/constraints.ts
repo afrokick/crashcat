@@ -51,9 +51,9 @@ export type ConstraintPool<C extends ConstraintBase = ConstraintBase> = {
     nextSequence: number;
 };
 
-/** the constraint pools container - keyed by type for monomorphic iteration */
+/** the constraint pools container - indexed by type, so step loops walk it without for-in keys */
 export type Constraints = {
-    pools: Partial<Record<ConstraintType, ConstraintPool>>;
+    pools: (ConstraintPool | undefined)[];
     /** every live constraint, in creation order but for removal moving the last into the gap, as jolt's constraint manager */
     list: ConstraintId[];
 };
@@ -61,7 +61,7 @@ export type Constraints = {
 /** initialize empty constraints */
 export function init(): Constraints {
     return {
-        pools: {},
+        pools: [],
         list: [],
     };
 }
@@ -294,9 +294,13 @@ export function sortConstraintIds(constraints: Constraints, constraintIds: Const
 
 /** update sleeping state for all constraints based on their connected bodies sleeping states */
 export function updateSleeping(constraintsState: Constraints, bodies: Bodies): void {
-    for (const type in constraintsState.pools) {
-        const pool = constraintsState.pools[type as unknown as ConstraintType]!;
-        for (const constraint of pool.constraints) {
+    const pools = constraintsState.pools;
+    for (let type = 0; type < pools.length; type++) {
+        const pool = pools[type];
+        if (!pool) continue;
+        const poolConstraints = pool.constraints;
+        for (let i = 0; i < poolConstraints.length; i++) {
+            const constraint = poolConstraints[i];
             if (constraint._pooled) continue;
             const bodyA = bodies.pool[constraint.bodyIndexA];
             const bodyB = bodies.pool[constraint.bodyIndexB];
@@ -310,10 +314,14 @@ export function updateSleeping(constraintsState: Constraints, bodies: Bodies): v
 
 /** setup velocity constraints for all active user constraints, called before warm starting and solving */
 export function setupVelocityConstraints(constraintsState: Constraints, bodies: Bodies, deltaTime: number): void {
-    for (const type in constraintsState.pools) {
-        const pool = constraintsState.pools[type as unknown as ConstraintType]!;
+    const pools = constraintsState.pools;
+    for (let type = 0; type < pools.length; type++) {
+        const pool = pools[type];
+        if (!pool) continue;
         const def = constraintDefs[pool.type]!;
-        for (const constraint of pool.constraints) {
+        const poolConstraints = pool.constraints;
+        for (let i = 0; i < poolConstraints.length; i++) {
+            const constraint = poolConstraints[i];
             if (!constraint._pooled && constraint.enabled && !constraint._sleeping) {
                 def.setupVelocity(constraint, bodies, deltaTime);
             }
@@ -328,7 +336,8 @@ export function warmStartVelocityConstraints(
     constraintIds: ConstraintId[],
     warmStartImpulseRatio: number,
 ): void {
-    for (const constraintId of constraintIds) {
+    for (let i = 0; i < constraintIds.length; i++) {
+        const constraintId = constraintIds[i];
         const type = getConstraintIdType(constraintId);
         const index = getConstraintIdIndex(constraintId);
         const def = constraintDefs[type];
@@ -347,7 +356,8 @@ export function solveVelocityConstraintsForIsland(
 ): boolean {
     let anyImpulseApplied = false;
 
-    for (const constraintId of constraintIds) {
+    for (let i = 0; i < constraintIds.length; i++) {
+        const constraintId = constraintIds[i];
         const type = getConstraintIdType(constraintId);
         const index = getConstraintIdIndex(constraintId);
         const def = constraintDefs[type];
@@ -371,7 +381,8 @@ export function solvePositionConstraintsForIsland(
 ): boolean {
     let appliedImpulse = false;
 
-    for (const constraintId of constraintIds) {
+    for (let i = 0; i < constraintIds.length; i++) {
+        const constraintId = constraintIds[i];
         const type = getConstraintIdType(constraintId);
         const index = getConstraintIdIndex(constraintId);
         const def = constraintDefs[type];
