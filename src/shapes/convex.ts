@@ -412,7 +412,9 @@ export function collideConvexVsConvexLocal(
     penetrationAxis[2] = transformBInA[14];
 
     // ensure that we do not pass in a near zero penetration axis
-    const [penetrationAxisX, penetrationAxisY, penetrationAxisZ] = penetrationAxis;
+    const penetrationAxisX = penetrationAxis[0];
+    const penetrationAxisY = penetrationAxis[1];
+    const penetrationAxisZ = penetrationAxis[2];
     const paLenSq =
         penetrationAxisX * penetrationAxisX + penetrationAxisY * penetrationAxisY + penetrationAxisZ * penetrationAxisZ;
     if (paLenSq <= 1e-12) {
@@ -482,8 +484,12 @@ export function collideConvexVsConvexLocal(
     }
 
     // check if the penetration is bigger than the early out fraction
-    const [pointAX, pointAY, pointAZ] = penetrationDepth.pointA;
-    const [pointBX, pointBY, pointBZ] = penetrationDepth.pointB;
+    const pointAX = penetrationDepth.pointA[0];
+    const pointAY = penetrationDepth.pointA[1];
+    const pointAZ = penetrationDepth.pointA[2];
+    const pointBX = penetrationDepth.pointB[0];
+    const pointBY = penetrationDepth.pointB[1];
+    const pointBZ = penetrationDepth.pointB[2];
     const dx = pointAX - pointBX;
     const dy = pointAY - pointBY;
     const dz = pointAZ - pointBZ;
@@ -494,7 +500,9 @@ export function collideConvexVsConvexLocal(
 
     // correct point1 for the added separation distance
     // sqrt(x² + y² + z²)
-    const [penetrationAxisNormalX, penetrationAxisNormalY, penetrationAxisNormalZ] = penetrationDepth.penetrationAxis;
+    const penetrationAxisNormalX = penetrationDepth.penetrationAxis[0];
+    const penetrationAxisNormalY = penetrationDepth.penetrationAxis[1];
+    const penetrationAxisNormalZ = penetrationDepth.penetrationAxis[2];
     const penetrationAxisLen = Math.sqrt(
         penetrationAxisNormalX * penetrationAxisNormalX +
             penetrationAxisNormalY * penetrationAxisNormalY +
