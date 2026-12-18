@@ -685,42 +685,42 @@ export function solveVelocityConstraint(part: SwingTwistConstraintPart, bodyA: R
 
     // solve swing constraint
     if (angleConstraintPart.isActive(part.swingLimitYConstraintPart)) {
-        const maxLambda = part.sinSwingYHalfMinAngle === part.sinSwingYHalfMaxAngle ? Infinity : 0;
+        const limitPart = part.swingLimitYConstraintPart;
+        limitPart.minLambda = -Infinity;
+        limitPart.maxLambda = part.sinSwingYHalfMinAngle === part.sinSwingYHalfMaxAngle ? Infinity : 0;
         impulse =
-            angleConstraintPart.solveVelocityConstraint(
-                part.swingLimitYConstraintPart,
+            angleConstraintPart.solveVelocityConstraintWithLimits(
+                limitPart,
                 bodyA,
                 bodyB,
                 part.worldSpaceSwingLimitYRotationAxis,
-                -Infinity,
-                maxLambda,
             ) || impulse;
     }
 
     if (angleConstraintPart.isActive(part.swingLimitZConstraintPart)) {
-        const maxLambda = part.sinSwingZHalfMinAngle === part.sinSwingZHalfMaxAngle ? Infinity : 0;
+        const limitPart = part.swingLimitZConstraintPart;
+        limitPart.minLambda = -Infinity;
+        limitPart.maxLambda = part.sinSwingZHalfMinAngle === part.sinSwingZHalfMaxAngle ? Infinity : 0;
         impulse =
-            angleConstraintPart.solveVelocityConstraint(
-                part.swingLimitZConstraintPart,
+            angleConstraintPart.solveVelocityConstraintWithLimits(
+                limitPart,
                 bodyA,
                 bodyB,
                 part.worldSpaceSwingLimitZRotationAxis,
-                -Infinity,
-                maxLambda,
             ) || impulse;
     }
 
     // solve twist constraint
     if (angleConstraintPart.isActive(part.twistLimitConstraintPart)) {
-        const maxLambda = part.sinTwistHalfMinAngle === part.sinTwistHalfMaxAngle ? Infinity : 0;
+        const limitPart = part.twistLimitConstraintPart;
+        limitPart.minLambda = -Infinity;
+        limitPart.maxLambda = part.sinTwistHalfMinAngle === part.sinTwistHalfMaxAngle ? Infinity : 0;
         impulse =
-            angleConstraintPart.solveVelocityConstraint(
-                part.twistLimitConstraintPart,
+            angleConstraintPart.solveVelocityConstraintWithLimits(
+                limitPart,
                 bodyA,
                 bodyB,
                 part.worldSpaceTwistLimitRotationAxis,
-                -Infinity,
-                maxLambda,
             ) || impulse;
     }
 
