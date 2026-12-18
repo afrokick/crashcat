@@ -482,27 +482,37 @@ function partitionUnits(begin: number, end: number): number {
     return lo;
 }
 
+// explicit frame stack for buildTree, kept across rebuilds and indexed by a stack pointer, so a
+// rebuild neither allocates nor lets the engine drop and regrow the arrays' storage
+const _buildTree_frameBegin: number[] = [];
+const _buildTree_frameEnd: number[] = [];
+const _buildTree_frameDepth: number[] = [];
+const _buildTree_framePhase: number[] = [];
+const _buildTree_frameSplit: number[] = [];
+
 // build a balanced binary tree over units[begin,end); returns the subtree root index. nodes at
 // depth < maxDepthMarkChanged are born `changed` so the upper structure re-partitions next rebuild.
 // iterative (a median split can degenerate to 1/(n-1), so recursion depth could reach O(units)).
 function buildTree(dbvt: DBVT, begin: number, end: number, maxDepthMarkChanged: number): number {
     // explicit frame stack — phase 0 = partition + build left, 1 = build right, 2 = combine.
     // frameSplit holds the split midpoint (phase 0→1) then the resolved left-child index (phase 1→2).
-    const frameBegin: number[] = [];
-    const frameEnd: number[] = [];
-    const frameDepth: number[] = [];
-    const framePhase: number[] = [];
-    const frameSplit: number[] = [];
+    const frameBegin = _buildTree_frameBegin;
+    const frameEnd = _buildTree_frameEnd;
+    const frameDepth = _buildTree_frameDepth;
+    const framePhase = _buildTree_framePhase;
+    const frameSplit = _buildTree_frameSplit;
 
     let resultIndex = -1;
-    frameBegin.push(begin);
-    frameEnd.push(end);
-    frameDepth.push(0);
-    framePhase.push(0);
-    frameSplit.push(-1);
+    let frames = 0;
+    frameBegin[frames] = begin;
+    frameEnd[frames] = end;
+    frameDepth[frames] = 0;
+    framePhase[frames] = 0;
+    frameSplit[frames] = -1;
+    frames++;
 
-    while (frameBegin.length > 0) {
-        const top = frameBegin.length - 1;
+    while (frames > 0) {
+        const top = frames - 1;
         const nodeBegin = frameBegin[top];
         const nodeEnd = frameEnd[top];
         const depth = frameDepth[top];
@@ -511,11 +521,7 @@ function buildTree(dbvt: DBVT, begin: number, end: number, maxDepthMarkChanged: 
         if (nodeEnd - nodeBegin === 1) {
             // leaf or grafted unchanged subtree — return its index unchanged, parent set by caller
             resultIndex = _buildUnits[nodeBegin];
-            frameBegin.pop();
-            frameEnd.pop();
-            frameDepth.pop();
-            framePhase.pop();
-            frameSplit.pop();
+            frames--;
             continue;
         }
 
@@ -524,21 +530,23 @@ function buildTree(dbvt: DBVT, begin: number, end: number, maxDepthMarkChanged: 
             const mid = partitionUnits(nodeBegin, nodeEnd);
             framePhase[top] = 1;
             frameSplit[top] = mid;
-            frameBegin.push(nodeBegin);
-            frameEnd.push(mid);
-            frameDepth.push(depth + 1);
-            framePhase.push(0);
-            frameSplit.push(-1);
+            frameBegin[frames] = nodeBegin;
+            frameEnd[frames] = mid;
+            frameDepth[frames] = depth + 1;
+            framePhase[frames] = 0;
+            frameSplit[frames] = -1;
+            frames++;
         } else if (phase === 1) {
             // left child resolved into resultIndex — stash it, descend into the right child
             const mid = frameSplit[top];
             framePhase[top] = 2;
             frameSplit[top] = resultIndex; // frameSplit now holds the left-child index
-            frameBegin.push(mid);
-            frameEnd.push(nodeEnd);
-            frameDepth.push(depth + 1);
-            framePhase.push(0);
-            frameSplit.push(-1);
+            frameBegin[frames] = mid;
+            frameEnd[frames] = nodeEnd;
+            frameDepth[frames] = depth + 1;
+            framePhase[frames] = 0;
+            frameSplit[frames] = -1;
+            frames++;
         } else {
             // right child resolved — combine into a new internal parent
             const rightIndex = resultIndex;
@@ -551,11 +559,7 @@ function buildTree(dbvt: DBVT, begin: number, end: number, maxDepthMarkChanged: 
             setNodeBoundsUnion(dbvt.bounds, parent, leftIndex, rightIndex);
             dbvt.topo[parent * STRIDE_TOPO + T_CHANGED] = depth < maxDepthMarkChanged ? 1 : 0;
             resultIndex = parent;
-            frameBegin.pop();
-            frameEnd.pop();
-            frameDepth.pop();
-            framePhase.pop();
-            frameSplit.pop();
+            frames--;
         }
     }
 
@@ -576,23 +580,23 @@ export function rebuild(dbvt: DBVT): void {
     const maxDepthMarkChanged = dbvt.maxDepthMarkChanged;
 
     // phase 1: collect units (leaves + unchanged-internal subtree roots) and free changed internals
-    _buildUnits.length = 0;
-    _collectStack.length = 0;
-    _collectStack.push(dbvt.root);
-    while (_collectStack.length > 0) {
-        const idx = _collectStack.pop()!;
+    // the scratch arrays are indexed by counters and never truncated, so their storage is kept
+    let m = 0;
+    let stackSize = 0;
+    _collectStack[stackSize++] = dbvt.root;
+    while (stackSize > 0) {
+        const idx = _collectStack[--stackSize];
         // leaf-ness tested BEFORE changed: leaves are always kept as units (never freed), preserving
         // body.dbvtNode; an unchanged internal grafts whole; a changed internal is opened + recycled
         if (topo[idx * STRIDE_TOPO + T_LEFT] === -1 || topo[idx * STRIDE_TOPO + T_CHANGED] === 0) {
-            _buildUnits.push(idx);
+            _buildUnits[m++] = idx;
         } else {
-            _collectStack.push(topo[idx * STRIDE_TOPO + T_LEFT]);
-            _collectStack.push(topo[idx * STRIDE_TOPO + T_RIGHT]);
+            _collectStack[stackSize++] = topo[idx * STRIDE_TOPO + T_LEFT];
+            _collectStack[stackSize++] = topo[idx * STRIDE_TOPO + T_RIGHT];
             releaseNode(dbvt, idx);
         }
     }
 
-    const m = _buildUnits.length;
     if (m === 1) {
         // lone leaf, or the whole tree was unchanged — graft as root
         dbvt.root = _buildUnits[0];
