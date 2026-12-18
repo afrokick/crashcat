@@ -741,25 +741,18 @@ function solveVelocity(constraint: SwingTwistConstraint, bodies: Bodies, deltaTi
     let impulse = false;
 
     // solve twist motor
-    if (angleConstraintPart.isActive(constraint.motorConstraintParts[0])) {
-        let minLimit: number;
-        let maxLimit: number;
+    const twistPart = constraint.motorConstraintParts[0];
+    if (angleConstraintPart.isActive(twistPart)) {
         if (constraint.twistMotorState === MotorState.OFF) {
-            maxLimit = deltaTime * constraint.maxFrictionTorque;
-            minLimit = -maxLimit;
+            twistPart.maxLambda = deltaTime * constraint.maxFrictionTorque;
+            twistPart.minLambda = -twistPart.maxLambda;
         } else {
-            minLimit = deltaTime * constraint.twistMotorSettings.minTorqueLimit;
-            maxLimit = deltaTime * constraint.twistMotorSettings.maxTorqueLimit;
+            twistPart.minLambda = deltaTime * constraint.twistMotorSettings.minTorqueLimit;
+            twistPart.maxLambda = deltaTime * constraint.twistMotorSettings.maxTorqueLimit;
         }
         impulse =
-            angleConstraintPart.solveVelocityConstraint(
-                constraint.motorConstraintParts[0],
-                bodyA,
-                bodyB,
-                constraint.worldSpaceMotorAxis[0],
-                minLimit,
-                maxLimit,
-            ) || impulse;
+            angleConstraintPart.solveVelocityConstraintWithLimits(twistPart, bodyA, bodyB, constraint.worldSpaceMotorAxis[0]) ||
+            impulse;
     }
 
     // solve swing motors
@@ -774,15 +767,12 @@ function solveVelocity(constraint: SwingTwistConstraint, bodies: Bodies, deltaTi
             maxLimit = deltaTime * constraint.swingMotorSettings.maxTorqueLimit;
         }
         for (let i = 1; i < 3; i++) {
+            const part = constraint.motorConstraintParts[i];
+            part.minLambda = minLimit;
+            part.maxLambda = maxLimit;
             impulse =
-                angleConstraintPart.solveVelocityConstraint(
-                    constraint.motorConstraintParts[i],
-                    bodyA,
-                    bodyB,
-                    constraint.worldSpaceMotorAxis[i],
-                    minLimit,
-                    maxLimit,
-                ) || impulse;
+                angleConstraintPart.solveVelocityConstraintWithLimits(part, bodyA, bodyB, constraint.worldSpaceMotorAxis[i]) ||
+                impulse;
         }
     }
 

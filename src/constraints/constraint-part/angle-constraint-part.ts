@@ -55,6 +55,10 @@ export type AngleConstraintPart = {
 
     /** Accumulated impulse (for warm starting) */
     totalLambda: number;
+
+    /** impulse limits for solveVelocityConstraintWithLimits, set by the owning constraint before each solve */
+    minLambda: number;
+    maxLambda: number;
 };
 
 /** create a new AngleConstraintPart with zero-initialized values */
@@ -65,6 +69,8 @@ export function create(): AngleConstraintPart {
         effectiveMass: 0,
         springPart: createSpringPart(),
         totalLambda: 0,
+        minLambda: -Infinity,
+        maxLambda: Infinity,
     };
 }
 
@@ -384,6 +390,41 @@ export function solveVelocityConstraint(
 
     // clamp impulse
     const newLambda = Math.max(minLambda, Math.min(maxLambda, part.totalLambda + lambda));
+    const deltaLambda = newLambda - part.totalLambda;
+    part.totalLambda = newLambda;
+
+    return applyVelocityStep(part, bodyA, bodyB, deltaLambda);
+}
+
+/**
+ * Same as solveVelocityConstraint, with the impulse limits read from part.minLambda / part.maxLambda.
+ * The limits are often computed per call (torque * deltaTime); passing them as arguments to a call the
+ * engine does not inline allocates a boxed number for each, once per velocity iteration.
+ */
+export function solveVelocityConstraintWithLimits(
+    part: AngleConstraintPart,
+    bodyA: RigidBody,
+    bodyB: RigidBody,
+    worldSpaceAxis: Vec3,
+): boolean {
+    if (!isActive(part)) {
+        return false;
+    }
+
+    const mpA = bodyA.motionType !== MotionType.STATIC ? bodyA.motionProperties : null;
+    const mpB = bodyB.motionType !== MotionType.STATIC ? bodyB.motionProperties : null;
+
+    let jv = 0;
+    if (mpA) {
+        jv += vec3.dot(worldSpaceAxis, mpA.angularVelocity);
+    }
+    if (mpB) {
+        jv -= vec3.dot(worldSpaceAxis, mpB.angularVelocity);
+    }
+
+    const lambda = part.effectiveMass * (jv - getSpringBias(part.springPart, part.totalLambda));
+
+    const newLambda = Math.max(part.minLambda, Math.min(part.maxLambda, part.totalLambda + lambda));
     const deltaLambda = newLambda - part.totalLambda;
     part.totalLambda = newLambda;
 
