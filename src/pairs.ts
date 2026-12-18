@@ -391,6 +391,28 @@ export function findPairRecord(pairs: Pairs, bodyA: RigidBody, bodyB: RigidBody)
 }
 
 /**
+ * whether the last update left any contact on the body, walking its pair list — O(pair degree).
+ * a pair whose bodies both sleep keeps no contacts, so a sleeping body reads false.
+ */
+export function bodyHasContacts(pairs: Pairs, body: RigidBody): boolean {
+    const records = pairs.records;
+    const firstContact = pairs.firstContact;
+    let edgeKey = body.headPairKey;
+    while (edgeKey !== INVALID_PAIR_KEY) {
+        const rec = getPairEdgeRecord(edgeKey);
+        if (firstContact[rec] !== INVALID_CONTACT_KEY) return true;
+        edgeKey = records[edgePrevSlot(rec, getPairEdgeSide(edgeKey)) + 1];
+    }
+    return false;
+}
+
+/** whether the last update left a contact between the two bodies — O(pair degree of bodyA) */
+export function bodiesHaveContact(pairs: Pairs, bodyA: RigidBody, bodyB: RigidBody): boolean {
+    const rec = findPairRecord(pairs, bodyA, bodyB);
+    return rec !== -1 && pairs.firstContact[rec] !== INVALID_CONTACT_KEY;
+}
+
+/**
  * destroy every persistent pair involving this body by walking its own pair list — O(pair degree).
  * each record's contact chain is cascaded (removal events queued onto pendingContactRemoved, since
  * the listener is unavailable at body-removal time). does not depend on the body's dbvt leaf, so it
