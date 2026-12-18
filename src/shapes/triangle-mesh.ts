@@ -77,10 +77,10 @@ import { getActiveEdges, getTriangleNormal, getTriangleVertices } from './utils/
 export { BvhSplitStrategy } from './utils/triangle-mesh-bvh';
 
 export type TriangleMeshShapeSettings = {
-    /** flat array of vertex positions [x1, y1, z1, x2, y2, z2, ...] */
-    positions: number[];
-    /** flat array of triangle vertex indices [i1, i2, i3, i4, i5, i6, ...] */
-    indices: number[];
+    /** flat array of vertex positions [x1, y1, z1, x2, y2, z2, ...], a typed array or a plain one */
+    positions: ArrayLike<number>;
+    /** flat array of triangle vertex indices [i1, i2, i3, i4, i5, i6, ...], a typed array or a plain one */
+    indices: ArrayLike<number>;
     /**
      * Optional per-triangle material indices.
      * Length should match number of triangles (indices.length / 3).
