@@ -5,7 +5,7 @@ import * as rigidBody from './body/rigid-body';
 import * as rigidBodyStep from './body/rigid-body-step';
 import { INACTIVE_BODY_INDEX, sleep, updateSleepState } from './body/sleep';
 import * as broadphase from './broadphase/broadphase';
-import type { ConstraintId, ConstraintType } from './constraints/constraint-id';
+import type { ConstraintId } from './constraints/constraint-id';
 import type { Constraints } from './constraints/constraints';
 import * as constraints from './constraints/constraints';
 import type { ContactConstraints } from './constraints/contact-constraints';
@@ -210,9 +210,13 @@ export function linkContactConstraints(
  * Iterates all constraint types and links active, enabled constraints.
  */
 export function linkUserConstraints(state: Islands, constraintsState: Constraints, bodies: Bodies): void {
-    for (const type in constraintsState.pools) {
-        const pool = constraintsState.pools[type as unknown as ConstraintType]!;
-        for (const constraint of pool.constraints) {
+    const pools = constraintsState.pools;
+    for (let type = 0; type < pools.length; type++) {
+        const pool = pools[type];
+        if (!pool) continue;
+        const poolConstraints = pool.constraints;
+        for (let i = 0; i < poolConstraints.length; i++) {
+            const constraint = poolConstraints[i];
             if (!constraint._pooled && constraint.enabled) {
                 const bodyA = bodies.pool[constraint.bodyIndexA];
                 const bodyB = bodies.pool[constraint.bodyIndexB];

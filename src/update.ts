@@ -26,7 +26,6 @@ import {
     createDefaultCollideShapeSettings,
 } from './collision/narrowphase';
 import { combineMaterial } from './constraints/combine-material';
-import type { ConstraintType } from './constraints/constraint-id';
 import * as axisConstraintPart from './constraints/constraint-part/axis-constraint-part';
 import * as constraints from './constraints/constraints';
 import * as contactConstraints from './constraints/contact-constraints';
@@ -188,7 +187,9 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
     world.previousTimeStep = timeStep;
 
     /* solve velocity constraints, per island */
-    for (const island of world.islands.islands) {
+    const worldIslands = world.islands.islands;
+    for (let islandIndex = 0; islandIndex < worldIslands.length; islandIndex++) {
+        const island = worldIslands[islandIndex];
         // skip empty islands (no contacts AND no constraints)
         if (island.contactIndices.length === 0 && island.constraintIds.length === 0) {
             continue;
@@ -262,7 +263,8 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
     resolveCCDContacts(world);
 
     /* solve position constraints, per island */
-    for (const island of world.islands.islands) {
+    for (let islandIndex = 0; islandIndex < worldIslands.length; islandIndex++) {
+        const island = worldIslands[islandIndex];
         // skip empty islands (no contacts AND no constraints)
         if (island.contactIndices.length === 0 && island.constraintIds.length === 0) {
             continue;
@@ -301,7 +303,8 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
     }
 
     /* finish the step per island: derive positions and bounds, clear forces, sleep test */
-    for (const island of world.islands.islands) {
+    for (let islandIndex = 0; islandIndex < worldIslands.length; islandIndex++) {
+        const island = worldIslands[islandIndex];
         islands.finishIslandStep(island, world, timeStep);
     }
 
@@ -1068,9 +1071,13 @@ function wakeBodiesInUserConstraints(world: World): void {
     const { constraints: constraintsState, bodies } = world;
 
     // iterate over all existing constraint pools and wake bodies
-    for (const type in constraintsState.pools) {
-        const pool = constraintsState.pools[type as unknown as ConstraintType]!;
-        for (const constraint of pool.constraints) {
+    const pools = constraintsState.pools;
+    for (let type = 0; type < pools.length; type++) {
+        const pool = pools[type];
+        if (!pool) continue;
+        const poolConstraints = pool.constraints;
+        for (let i = 0; i < poolConstraints.length; i++) {
+            const constraint = poolConstraints[i];
             if (!constraint._pooled && constraint.enabled) {
                 const bodyA = bodies.pool[constraint.bodyIndexA];
                 const bodyB = bodies.pool[constraint.bodyIndexB];

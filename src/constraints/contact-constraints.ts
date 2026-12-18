@@ -1463,7 +1463,8 @@ export function solveVelocityConstraintsForIsland(
 
     let anyImpulseApplied = false;
 
-    for (const constraintIndex of constraintIndices) {
+    for (let i = 0; i < constraintIndices.length; i++) {
+        const constraintIndex = constraintIndices[i];
         const constraint = contactConstraints.pool[constraintIndex];
 
         const bodyA = bodies.pool[constraint.bodyIndexA]!;
@@ -1851,7 +1852,8 @@ export function solvePositionConstraintsForIsland(
 ): boolean {
     let anyImpulseApplied = false;
 
-    for (const constraintIndex of constraintIndices) {
+    for (let i = 0; i < constraintIndices.length; i++) {
+        const constraintIndex = constraintIndices[i];
         const constraint = contactConstraints.pool[constraintIndex];
         if (!constraint) continue;
 
