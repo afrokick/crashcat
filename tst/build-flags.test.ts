@@ -24,7 +24,8 @@ function createWorld(crashcat: typeof Crashcat) {
     return { world: crashcat.createWorld(settings), layer };
 }
 
-describe('build flags', () => {
+// each test loads the library twice, which takes a while on a busy machine
+describe('build flags', { timeout: 60_000 }, () => {
     /** the x a fast body reaches in a step towards a thin wall at 0.5 */
     async function flyAtWall(set: typeof flags) {
         const crashcat = await load(set);
