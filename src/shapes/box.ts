@@ -3,6 +3,7 @@ import { type Box3, box3 } from 'math/shapes';
 import type { MassProperties } from '../body/mass-properties';
 import * as massProperties from '../body/mass-properties';
 import * as subShape from '../body/sub-shape';
+import { SPHERE_HANDLERS } from '../build-flags';
 import type { CastRayCollector, CastRaySettings } from '../collision/cast-ray-vs-shape';
 import { CastRayStatus, createCastRayHit } from '../collision/cast-ray-vs-shape';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
@@ -135,8 +136,10 @@ export const def = /* @__PURE__ */ (() =>
             // must be registered after the generic convex loop above: box (ShapeType.BOX = 1)
             // registers after sphere (ShapeType.SPHERE = 0), and the loop sets these pairs to
             // the generic handler, so the override has to be applied here to win.
-            setCollideShapeFn(ShapeType.SPHERE, ShapeType.BOX, collideSphereVsBox);
-            setCollideShapeFn(ShapeType.BOX, ShapeType.SPHERE, reversedCollideShapeVsShape(collideSphereVsBox));
+            if (SPHERE_HANDLERS) {
+                setCollideShapeFn(ShapeType.SPHERE, ShapeType.BOX, collideSphereVsBox);
+                setCollideShapeFn(ShapeType.BOX, ShapeType.SPHERE, reversedCollideShapeVsShape(collideSphereVsBox));
+            }
         },
     }))();
 

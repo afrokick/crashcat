@@ -3,6 +3,7 @@ import { mat4, type Quat, type Vec3, vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import type { MassProperties } from '../body/mass-properties';
 import { EMPTY_SUB_SHAPE_ID, type SubShapeId } from '../body/sub-shape';
+import { SHAPE_CASTS } from '../build-flags';
 import type { CastRayCollector, CastRaySettings } from '../collision/cast-ray-vs-shape';
 import type { CastShapeCollector, CastShapeSettings } from '../collision/cast-shape-vs-shape';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
@@ -435,6 +436,7 @@ export function setCollideShapeFn(typeA: ShapeType, typeB: ShapeType, fn: Collid
  * @param fn cast handler function
  */
 export function setCastShapeFn(typeA: ShapeType, typeB: ShapeType, fn: CastShapeVsShapeFn): void {
+    if (!SHAPE_CASTS) return;
     if (!collisionDispatch.castFns.has(typeA)) {
         collisionDispatch.castFns.set(typeA, new Map());
     }

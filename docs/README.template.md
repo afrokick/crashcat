@@ -609,6 +609,27 @@ You must call `registerShapes()` or `registerConstraints()` before creating any 
 
 With this approach, only the sphere, box, and capsule shapes will be included in your bundle. All other shapes (cylinder, convexHull, plane, triangleMesh, etc.) will be tree-shaken away.
 
+### Build flags
+
+Two parts come along with other shapes or with `updateWorld`, so selective registration cannot leave them out. If you know that your app never uses them, replace these globals with `false` using the `define` option of your bundler:
+
+| flag | what it removes | what changes |
+| --- | --- | --- |
+| `__CRASHCAT_SHAPE_CASTS__` | shape casts of every shape, and the continuous collision detection built on them | `castShape` and the character controller find nothing, bodies with `MotionQuality.LINEAR_CAST` move as `DISCRETE` ones |
+| `__CRASHCAT_SPHERE_HANDLERS__` | the specialised handlers for a sphere against a box or a triangle mesh | spheres still collide with both, through the slower path of all convex shapes |
+
+```ts
+// vite.config.ts
+export default defineConfig({
+    define: {
+        __CRASHCAT_SHAPE_CASTS__: 'false',
+        __CRASHCAT_SPHERE_HANDLERS__: 'false',
+    },
+});
+```
+
+The code is removed by bundlers that follow constants between statements, such as rolldown, rollup and vite in a minified build. Leave the flags out to keep everything.
+
 ## Common Mistakes
 
 ### Shapes have no collision or constraints don't work
