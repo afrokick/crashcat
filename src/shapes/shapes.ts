@@ -269,6 +269,12 @@ type OptionalShapeDef = 'computeMassProperties' | 'convex' | 'getInnerRadius' | 
 export type ShapeDefOptions<S extends ShapeBase> = Omit<ShapeDef<S>, OptionalShapeDef> &
     Partial<Pick<ShapeDef<S>, OptionalShapeDef>>;
 
+/**
+ * define a shape def - ensures consistent shape.
+ *
+ * a module-level def marks this call as pure as well as the function around it: some bundlers inline that function before
+ * they shake the tree, and a call without its own mark would then keep the def and everything it refers to
+ */
 export function defineShape<S extends ShapeBase>(shapeDef: ShapeDefOptions<S>): ShapeDef<S> {
     const computeMassProperties =
         shapeDef.computeMassProperties ??

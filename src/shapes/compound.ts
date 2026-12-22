@@ -304,7 +304,7 @@ const _getSupportingFace_localDirection = /* @__PURE__ */ vec3.create();
 const _getSubShapeTransformedShape_childPosition = /* @__PURE__ */ vec3.create();
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<CompoundShape>({
+    /* @__PURE__ */ defineShape<CompoundShape>({
         type: ShapeType.COMPOUND,
         computeMassProperties,
         getSurfaceNormal,

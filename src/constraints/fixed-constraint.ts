@@ -434,7 +434,7 @@ export function getTotalLambdaRotation(out: Vec3, constraint: FixedConstraint): 
 
 /** the constraint definition for fixed constraint */
 export const def = /* @__PURE__ */ (() =>
-    defineConstraint<FixedConstraint>({
+    /* @__PURE__ */ defineConstraint<FixedConstraint>({
         type: ConstraintType.FIXED,
         setupVelocity,
         warmStartVelocity,

@@ -109,7 +109,7 @@ export function update(shape: BoxShape): void {
 const _computeBoxMassProperties_fullExtents = /* @__PURE__ */ vec3.create();
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<BoxShape>({
+    /* @__PURE__ */ defineShape<BoxShape>({
         type: ShapeType.BOX,
         convex: { setSupport: setBoxSupport },
         computeMassProperties,

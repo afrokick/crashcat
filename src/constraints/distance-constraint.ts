@@ -500,7 +500,7 @@ export function setDistance(constraint: DistanceConstraint, minDistance: number,
 
 /** the constraint definition for distance constraint */
 export const def = /* @__PURE__ */ (() =>
-    defineConstraint<DistanceConstraint>({
+    /* @__PURE__ */ defineConstraint<DistanceConstraint>({
         type: ConstraintType.DISTANCE,
         setupVelocity,
         warmStartVelocity,

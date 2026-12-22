@@ -112,7 +112,7 @@ export function update(shape: PlaneShape): void {
 /* shape def */
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<PlaneShape>({
+    /* @__PURE__ */ defineShape<PlaneShape>({
         type: ShapeType.PLANE,
         computeMassProperties,
         getSurfaceNormal,

@@ -1,6 +1,6 @@
-export const DOF_ALL = dof(true, true, true, true, true, true);
-export const DOF_TRANSLATION_ONLY = dof(true, true, true, false, false, false);
-export const DOF_ROTATION_ONLY = dof(false, false, false, true, true, true);
+export const DOF_ALL = /* @__PURE__ */ dof(true, true, true, true, true, true);
+export const DOF_TRANSLATION_ONLY = /* @__PURE__ */ dof(true, true, true, false, false, false);
+export const DOF_ROTATION_ONLY = /* @__PURE__ */ dof(false, false, false, true, true, true);
 
 /** encodes degrees of freedom into a bitmask */
 export function dof(

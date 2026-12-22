@@ -93,7 +93,7 @@ export function update(shape: SphereShape): void {
 /* shape def */
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<SphereShape>({
+    /* @__PURE__ */ defineShape<SphereShape>({
         type: ShapeType.SPHERE,
         convex: { setSupport: setSphereSupport },
         computeMassProperties,

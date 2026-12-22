@@ -38,7 +38,7 @@ export function create(): EmptyShape {
 }
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<EmptyShape>({
+    /* @__PURE__ */ defineShape<EmptyShape>({
         type: ShapeType.EMPTY,
         computeMassProperties(out: MassProperties, _shape: EmptyShape): void {
             // unit mass and inertia, so a dynamic body without a shape still integrates

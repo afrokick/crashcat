@@ -1069,7 +1069,7 @@ export function getTotalLambdaMotor(constraint: SliderConstraint): number {
 
 /** the constraint definition for slider constraint */
 export const def = /* @__PURE__ */ (() =>
-    defineConstraint<SliderConstraint>({
+    /* @__PURE__ */ defineConstraint<SliderConstraint>({
         type: ConstraintType.SLIDER,
         setupVelocity,
         warmStartVelocity,
