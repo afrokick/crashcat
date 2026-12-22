@@ -61,6 +61,10 @@ const CastRayBodyVisitor = {
     },
 };
 
+// a callback of a cast may start another, which must leave the visitor of the first alone: one for every depth of nesting
+const _castRay_visitors = [CastRayBodyVisitor];
+let _castRay_depth = 0;
+
 export function castRay(
     world: World,
     collector: CastRayCollector,
@@ -70,11 +74,19 @@ export function castRay(
     length: number,
     filter: Filter,
 ): void {
-    CastRayBodyVisitor.set(collector, settings, origin, direction, length);
+    if (_castRay_depth === _castRay_visitors.length) {
+        _castRay_visitors.push({ ...CastRayBodyVisitor, shouldExit: false, origin: vec3.create(), direction: vec3.create() });
+    }
+    const visitor = _castRay_visitors[_castRay_depth];
+    visitor.set(collector, settings, origin, direction, length);
 
-    broadphase.castRay(world, origin, direction, length, filter, CastRayBodyVisitor);
-
-    CastRayBodyVisitor.reset();
+    _castRay_depth++;
+    try {
+        broadphase.castRay(world, origin, direction, length, filter, visitor);
+    } finally {
+        _castRay_depth--;
+        visitor.reset();
+    }
 }
 
 const _castShape_aabb = /* @__PURE__ */ box3.create();
@@ -171,6 +183,9 @@ const CastShapeBodyVisitor = {
     },
 };
 
+const _castShape_visitors = [CastShapeBodyVisitor];
+let _castShape_depth = 0;
+
 export function castShape(
     world: World,
     collector: CastShapeCollector,
@@ -188,11 +203,26 @@ export function castShape(
     // grown by the extra convex radius the shape is cast with
     box3.expandByMargin(aabb, aabb, settings.extraConvexRadius);
 
-    CastShapeBodyVisitor.set(collector, settings, shape, position, quaternion, scale, displacement);
+    if (_castShape_depth === _castShape_visitors.length) {
+        _castShape_visitors.push({
+            ...CastShapeBodyVisitor,
+            shouldExit: false,
+            position: vec3.create(),
+            quaternion: quat.create(),
+            scale: vec3.create(),
+            displacement: vec3.create(),
+        });
+    }
+    const visitor = _castShape_visitors[_castShape_depth];
+    visitor.set(collector, settings, shape, position, quaternion, scale, displacement);
 
-    broadphase.castAABB(world, aabb, displacement, filter, CastShapeBodyVisitor);
-
-    CastShapeBodyVisitor.reset();
+    _castShape_depth++;
+    try {
+        broadphase.castAABB(world, aabb, displacement, filter, visitor);
+    } finally {
+        _castShape_depth--;
+        visitor.reset();
+    }
 }
 
 const _collideShape_aabb = /* @__PURE__ */ box3.create();

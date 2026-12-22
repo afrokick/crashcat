@@ -56,10 +56,30 @@ export type DBVT = {
 // stays packed).
 const _flatStack: number[] = [];
 
-// parallel flat stacks for cast traversals: node indices (SMI array) + distances (double array)
-// sharing one size counter. separate arrays so each keeps its optimal element kind.
-const _castStackNode: number[] = [];
-const _castStackDist: number[] = [];
+/** the state of a cast traversal */
+type CastState = {
+    // parallel flat stacks: node indices (SMI array) + distances (double array) sharing one size counter.
+    // separate arrays so each keeps its optimal element kind.
+    stackNode: number[];
+    stackDist: number[];
+    /** the ray of castRay, or the center of the box of castAABB with the displacement as its ray */
+    ray: PreparedRay;
+    /** castAABB: origin, direction, half extents of the box and length. see castDistanceToNode */
+    box: number[];
+};
+
+function createCastState(): CastState {
+    return {
+        stackNode: [],
+        stackDist: [0.5],
+        ray: createPreparedRay(),
+        box: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+    };
+}
+
+// a body filter or a visitor may start a cast of its own, so every depth of nesting has a state, made once
+const _castStates: CastState[] = [];
+let _castDepth = 0;
 
 // top N levels of a freshly built subtree are born `changed` so the drift-prone upper structure is
 // always re-partitioned next rebuild; deeper settled subtrees graft in whole.
@@ -1127,9 +1147,7 @@ export function walk(world: World, dbvt: DBVT, visitor: BodyVisitor): void {
     }
 }
 
-const _castRay_ray = /* @__PURE__ */ createPreparedRay();
-
-/** results of the tests of a cast: a node's two children, or a body's bounds */
+/** results of the tests of a cast, read right after: a node's two children, or a body's bounds */
 const _cast_distances: number[] = [0.5, 0.5];
 
 /**
@@ -1182,15 +1200,30 @@ export function castRay(
 ): void {
     if (dbvt.root === -1) return;
 
-    const topo = dbvt.topo;
-    const bounds = dbvt.bounds;
+    if (_castDepth === _castStates.length) _castStates.push(createCastState());
+    const state = _castStates[_castDepth];
 
     // the ray with the reciprocals of its displacement, once per query, for the fraction-space slab tests
-    const ray = _castRay_ray;
+    const ray = state.ray;
     vec3.copy(ray.origin, origin);
     vec3.copy(ray.direction, direction);
     ray.length = length;
     prepareRay(ray);
+
+    _castDepth++;
+    try {
+        traverseRay(world, dbvt, state, queryFilter, visitor);
+    } finally {
+        _castDepth--;
+    }
+}
+
+function traverseRay(world: World, dbvt: DBVT, state: CastState, queryFilter: Filter, visitor: BodyVisitor): void {
+    const topo = dbvt.topo;
+    const bounds = dbvt.bounds;
+    const ray = state.ray;
+    const stackNode = state.stackNode;
+    const stackDist = state.stackDist;
 
     // closest-hit fraction so far; any node whose fat-AABB entry fraction is >= this can't hold a
     // closer hit and is pruned. both are normalized to [0, 1] of the ray length. visitors that don't
@@ -1198,14 +1231,14 @@ export function castRay(
     let bestFraction = visitor.earlyOutFraction ?? Infinity;
 
     let stackSize = 0;
-    _castStackNode[stackSize] = dbvt.root;
-    setRayFractionToBox(_castStackDist, stackSize, ray, bounds, dbvt.root * STRIDE_BOUNDS);
+    stackNode[stackSize] = dbvt.root;
+    setRayFractionToBox(stackDist, stackSize, ray, bounds, dbvt.root * STRIDE_BOUNDS);
     stackSize++;
 
     while (stackSize > 0) {
         stackSize--;
-        const nodeIndex = _castStackNode[stackSize];
-        const nodeDistance = _castStackDist[stackSize];
+        const nodeIndex = stackNode[stackSize];
+        const nodeDistance = stackDist[stackSize];
 
         // prune: skip misses (Infinity distance) and nodes whose entry is beyond the closest hit
         // found so far (best-t). the node's own aabb was already ray-tested when its parent pushed
@@ -1228,24 +1261,24 @@ export function castRay(
             // push in reverse order (furthest first) so closest is popped first
             if (leftDist < rightDist) {
                 if (rightDist < bestFraction) {
-                    _castStackNode[stackSize] = right;
-                    _castStackDist[stackSize] = rightDist;
+                    stackNode[stackSize] = right;
+                    stackDist[stackSize] = rightDist;
                     stackSize++;
                 }
                 if (leftDist < bestFraction) {
-                    _castStackNode[stackSize] = left;
-                    _castStackDist[stackSize] = leftDist;
+                    stackNode[stackSize] = left;
+                    stackDist[stackSize] = leftDist;
                     stackSize++;
                 }
             } else {
                 if (leftDist < bestFraction) {
-                    _castStackNode[stackSize] = left;
-                    _castStackDist[stackSize] = leftDist;
+                    stackNode[stackSize] = left;
+                    stackDist[stackSize] = leftDist;
                     stackSize++;
                 }
                 if (rightDist < bestFraction) {
-                    _castStackNode[stackSize] = right;
-                    _castStackDist[stackSize] = rightDist;
+                    stackNode[stackSize] = right;
+                    stackDist[stackSize] = rightDist;
                     stackSize++;
                 }
             }
@@ -1295,10 +1328,6 @@ export function castRay(
     }
 }
 
-/** the box cast in progress: origin, direction, half extents of the box and length. see castDistanceToNode */
-const _castAABB_cast: number[] = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
-
-const _castAABB_ray = /* @__PURE__ */ createPreparedRay();
 const _castAABB_expandedAABB = /* @__PURE__ */ box3.create();
 
 /**
@@ -1306,15 +1335,15 @@ const _castAABB_expandedAABB = /* @__PURE__ */ box3.create();
  * into out[index]. the numbers go through lists: v8 allocates a heap number for each fractional argument and result of a
  * call it does not inline, here for every node a cast visits
  */
-function castDistanceToNode(out: number[], index: number, cast: number[], bounds: number[], base: number): void {
-    const length = cast[9];
+function castDistanceToNode(out: number[], index: number, box: number[], bounds: number[], base: number): void {
+    const length = box[9];
     let tMin = 0;
     let tMax = length;
 
     for (let axis = 0; axis < 3; axis++) {
-        const origin = cast[axis];
-        const direction = cast[3 + axis];
-        const halfExtent = cast[6 + axis];
+        const origin = box[axis];
+        const direction = box[3 + axis];
+        const halfExtent = box[6 + axis];
         const min = bounds[base + axis] - halfExtent;
         const max = bounds[base + 3 + axis] + halfExtent;
 
@@ -1356,8 +1385,8 @@ export function castAABB(
 ): void {
     if (dbvt.root === -1) return;
 
-    const topo = dbvt.topo;
-    const bounds = dbvt.bounds;
+    if (_castDepth === _castStates.length) _castStates.push(createCastState());
+    const state = _castStates[_castDepth];
 
     // AABB cast is done by:
     // 1. Shrink the shape aabb by its own extents down to a point (compute ray origin from AABB center)
@@ -1365,13 +1394,10 @@ export function castAABB(
     // 3. Cast the point by the displacement against the expanded node aabb (ray-slab test)
 
     // compute ray origin from AABB center and half extents
-    const ray = _castAABB_ray;
+    const ray = state.ray;
     ray.origin[0] = (castBounds[0] + castBounds[3]) * 0.5;
     ray.origin[1] = (castBounds[1] + castBounds[4]) * 0.5;
     ray.origin[2] = (castBounds[2] + castBounds[5]) * 0.5;
-    const halfX = (castBounds[3] - castBounds[0]) * 0.5;
-    const halfY = (castBounds[4] - castBounds[1]) * 0.5;
-    const halfZ = (castBounds[5] - castBounds[2]) * 0.5;
 
     // reciprocals of the displacement, once per query, for the leaf's fraction-space slab test
     ray.invDisp[0] = safeReciprocal(displacement[0]);
@@ -1383,17 +1409,33 @@ export function castAABB(
     );
 
     // the cast's side of the node tests, in one list for castDistanceToNode
-    const cast = _castAABB_cast;
-    cast[0] = ray.origin[0];
-    cast[1] = ray.origin[1];
-    cast[2] = ray.origin[2];
-    cast[3] = castLen > 0 ? displacement[0] / castLen : 0;
-    cast[4] = castLen > 0 ? displacement[1] / castLen : 0;
-    cast[5] = castLen > 0 ? displacement[2] / castLen : 0;
-    cast[6] = halfX;
-    cast[7] = halfY;
-    cast[8] = halfZ;
-    cast[9] = castLen;
+    const box = state.box;
+    box[0] = ray.origin[0];
+    box[1] = ray.origin[1];
+    box[2] = ray.origin[2];
+    box[3] = castLen > 0 ? displacement[0] / castLen : 0;
+    box[4] = castLen > 0 ? displacement[1] / castLen : 0;
+    box[5] = castLen > 0 ? displacement[2] / castLen : 0;
+    box[6] = (castBounds[3] - castBounds[0]) * 0.5;
+    box[7] = (castBounds[4] - castBounds[1]) * 0.5;
+    box[8] = (castBounds[5] - castBounds[2]) * 0.5;
+    box[9] = castLen;
+
+    _castDepth++;
+    try {
+        traverseBox(world, dbvt, state, queryFilter, visitor);
+    } finally {
+        _castDepth--;
+    }
+}
+
+function traverseBox(world: World, dbvt: DBVT, state: CastState, queryFilter: Filter, visitor: BodyVisitor): void {
+    const topo = dbvt.topo;
+    const bounds = dbvt.bounds;
+    const ray = state.ray;
+    const box = state.box;
+    const stackNode = state.stackNode;
+    const stackDist = state.stackDist;
 
     // closest-hit fraction so far (positive early-out for shape casts). a node whose expanded-AABB
     // entry fraction is >= this can't hold a closer impact and is pruned. distances are normalized
@@ -1401,14 +1443,14 @@ export function castAABB(
     let bestFraction = visitor.earlyOutFraction ?? Infinity;
 
     let stackSize = 0;
-    _castStackNode[stackSize] = dbvt.root;
-    castDistanceToNode(_castStackDist, stackSize, cast, bounds, dbvt.root * STRIDE_BOUNDS);
+    stackNode[stackSize] = dbvt.root;
+    castDistanceToNode(stackDist, stackSize, box, bounds, dbvt.root * STRIDE_BOUNDS);
     stackSize++;
 
     while (stackSize > 0) {
         stackSize--;
-        const nodeIndex = _castStackNode[stackSize];
-        const nodeDistance = _castStackDist[stackSize];
+        const nodeIndex = stackNode[stackSize];
+        const nodeDistance = stackDist[stackSize];
 
         // prune misses (Infinity) and nodes past the closest impact so far (best-t). the expanded
         // node was already slab-tested when its parent pushed it, so no re-test here.
@@ -1423,32 +1465,32 @@ export function castAABB(
             const right = topo[nodeIndex * STRIDE_TOPO + T_RIGHT];
 
             // node bounds expanded by the shape's half extents (minkowski sum)
-            castDistanceToNode(_cast_distances, 0, cast, bounds, left * STRIDE_BOUNDS);
-            castDistanceToNode(_cast_distances, 1, cast, bounds, right * STRIDE_BOUNDS);
+            castDistanceToNode(_cast_distances, 0, box, bounds, left * STRIDE_BOUNDS);
+            castDistanceToNode(_cast_distances, 1, box, bounds, right * STRIDE_BOUNDS);
             const leftDist = _cast_distances[0];
             const rightDist = _cast_distances[1];
 
             // push furthest first (closest popped first), culling children past best-t
             if (leftDist < rightDist) {
                 if (rightDist < bestFraction) {
-                    _castStackNode[stackSize] = right;
-                    _castStackDist[stackSize] = rightDist;
+                    stackNode[stackSize] = right;
+                    stackDist[stackSize] = rightDist;
                     stackSize++;
                 }
                 if (leftDist < bestFraction) {
-                    _castStackNode[stackSize] = left;
-                    _castStackDist[stackSize] = leftDist;
+                    stackNode[stackSize] = left;
+                    stackDist[stackSize] = leftDist;
                     stackSize++;
                 }
             } else {
                 if (leftDist < bestFraction) {
-                    _castStackNode[stackSize] = left;
-                    _castStackDist[stackSize] = leftDist;
+                    stackNode[stackSize] = left;
+                    stackDist[stackSize] = leftDist;
                     stackSize++;
                 }
                 if (rightDist < bestFraction) {
-                    _castStackNode[stackSize] = right;
-                    _castStackDist[stackSize] = rightDist;
+                    stackNode[stackSize] = right;
+                    stackDist[stackSize] = rightDist;
                     stackSize++;
                 }
             }
@@ -1483,12 +1525,12 @@ export function castAABB(
         // ray-slab test against body aabb expanded by the shape's half extents (minkowski sum): a finite entry fraction is
         // a hit, and goes to the visitor
         const expandedAABB = _castAABB_expandedAABB;
-        expandedAABB[0] = body.aabb[0] - halfX;
-        expandedAABB[1] = body.aabb[1] - halfY;
-        expandedAABB[2] = body.aabb[2] - halfZ;
-        expandedAABB[3] = body.aabb[3] + halfX;
-        expandedAABB[4] = body.aabb[4] + halfY;
-        expandedAABB[5] = body.aabb[5] + halfZ;
+        expandedAABB[0] = body.aabb[0] - box[6];
+        expandedAABB[1] = body.aabb[1] - box[7];
+        expandedAABB[2] = body.aabb[2] - box[8];
+        expandedAABB[3] = body.aabb[3] + box[6];
+        expandedAABB[4] = body.aabb[4] + box[7];
+        expandedAABB[5] = body.aabb[5] + box[8];
         setRayFractionToBox(_cast_distances, 0, ray, expandedAABB, 0);
         const entry = _cast_distances[0];
         if (entry === Infinity) continue;
