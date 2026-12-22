@@ -41,6 +41,16 @@ import { translateFace } from './utils/face';
 import type { World } from './world';
 
 /**
+ * the numbers a step passes on to every joint, one of them in every iteration. a fractional number read from a field that only
+ * ever held numbers is a new heap number for every such call. these fields start as null, which makes v8 keep them as
+ * references to a number that is passed on as it is, and are written only when the number changes
+ */
+const _updateWorld_numbers = {
+    warmStartImpulseRatio: null! as number,
+    baumgarteFactor: null! as number,
+};
+
+/**
  * Updates the physics world with a given time step
  * @param world the physics world to update
  * @param listener optional contact listener for collision events
@@ -182,6 +192,8 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
     // in equilibrium is a little less stable across a big jump in step length)
     const warmStartImpulseRatio =
         world.settings.solver.warmStarting && world.previousTimeStep > 0 ? Math.min(timeStep / world.previousTimeStep, 4) : 0.0;
+    const numbers = _updateWorld_numbers;
+    if (numbers.warmStartImpulseRatio !== warmStartImpulseRatio) numbers.warmStartImpulseRatio = warmStartImpulseRatio;
 
     /* store current delta time for next frame's warm start calculation */
     world.previousTimeStep = timeStep;
@@ -205,13 +217,13 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
                 world.constraints,
                 world.bodies,
                 island.constraintIds,
-                warmStartImpulseRatio,
+                numbers.warmStartImpulseRatio,
             );
             contactConstraints.warmStartVelocityConstraints(
                 world.contactConstraints,
                 world.bodies,
                 island.contactIndices,
-                warmStartImpulseRatio,
+                numbers.warmStartImpulseRatio,
             );
         }
 
@@ -263,6 +275,9 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
     resolveCCDContacts(world);
 
     /* solve position constraints, per island */
+    if (numbers.baumgarteFactor !== world.settings.solver.baumgarteFactor) {
+        numbers.baumgarteFactor = world.settings.solver.baumgarteFactor;
+    }
     for (let islandIndex = 0; islandIndex < worldIslands.length; islandIndex++) {
         const island = worldIslands[islandIndex];
         // skip empty islands (no contacts AND no constraints)
@@ -288,7 +303,7 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
                         world.constraints,
                         world.bodies,
                         island.constraintIds,
-                        world.settings.solver.baumgarteFactor,
+                        numbers.baumgarteFactor,
                         timeStep,
                     ) || appliedImpulse;
             }
@@ -1059,8 +1074,6 @@ function wakeBodiesInUserConstraints(world: World): void {
     }
 }
 
-const _velocity_rotationVector = /* @__PURE__ */ vec3.create();
-const _velocity_axis = /* @__PURE__ */ vec3.create();
 const _velocity_rotationQuat = /* @__PURE__ */ quat.create();
 const _velocity_displacement = /* @__PURE__ */ vec3.create();
 
@@ -1081,13 +1094,22 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
         // rotate first, helps avoid artifacts with long thin bodies
         // angular integration: orientation = rotation_quat * orientation
         // convert angular velocity to axis-angle rotation
-        const rotationVector = vec3.scale(_velocity_rotationVector, mp.angularVelocity, timeStep);
-        const angle = vec3.length(rotationVector);
+        // written out: a fractional number passed to or returned from a call that is not inlined is a heap allocation
+        const rotationX = mp.angularVelocity[0] * timeStep;
+        const rotationY = mp.angularVelocity[1] * timeStep;
+        const rotationZ = mp.angularVelocity[2] * timeStep;
+        const angle = Math.sqrt(rotationX * rotationX + rotationY * rotationY + rotationZ * rotationZ);
 
         if (angle > 1e-6) {
             // create rotation quaternion from axis-angle
-            const axis = vec3.scale(_velocity_axis, rotationVector, 1 / angle);
-            const rotationQuat = quat.setAxisAngle(_velocity_rotationQuat, axis, angle);
+            const invAngle = 1 / angle;
+            const halfAngle = angle * 0.5;
+            const sinHalfAngle = Math.sin(halfAngle);
+            const rotationQuat = _velocity_rotationQuat;
+            rotationQuat[0] = sinHalfAngle * (rotationX * invAngle);
+            rotationQuat[1] = sinHalfAngle * (rotationY * invAngle);
+            rotationQuat[2] = sinHalfAngle * (rotationZ * invAngle);
+            rotationQuat[3] = Math.cos(halfAngle);
 
             // apply rotation: q' = rotation * q
             quat.multiply(body.quaternion, rotationQuat, body.quaternion);
@@ -1097,7 +1119,10 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
         }
 
         // calculate linear displacement
-        const displacement = vec3.scale(_velocity_displacement, mp.linearVelocity, timeStep);
+        const displacement = _velocity_displacement;
+        displacement[0] = mp.linearVelocity[0] * timeStep;
+        displacement[1] = mp.linearVelocity[1] * timeStep;
+        displacement[2] = mp.linearVelocity[2] * timeStep;
 
         // if the position should be updated (or if it is delayed because of ccd)
         let updatePosition = true;
