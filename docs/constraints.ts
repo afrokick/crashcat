@@ -51,6 +51,26 @@ constraint.enabled = false;
 pointConstraint.remove(world, constraint);
 /* SNIPPET_END: basic */
 
+/* SNIPPET_START: object-pooling */
+// store the id, not the constraint
+const storedConstraintId = pointConstraint.create(world, {
+    bodyIdA: bodyA.id,
+    bodyIdB: bodyB.id,
+    pointA: [0, 4.5, 0],
+    pointB: [0, 3.5, 0],
+}).id;
+
+// removing a body removes its constraints
+rigidBody.remove(world, bodyB);
+
+// undefined, also after a new constraint reuses the object
+const constraintById = pointConstraint.get(world, storedConstraintId);
+
+if (constraintById) {
+    pointConstraint.remove(world, constraintById);
+}
+/* SNIPPET_END: object-pooling */
+
 /* SNIPPET_START: types */
 // point constraint - connects two bodies at a point (removes 3 DOF)
 const point = pointConstraint.create(world, {

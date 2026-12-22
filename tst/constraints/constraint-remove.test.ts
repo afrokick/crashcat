@@ -7,11 +7,13 @@ import {
     hingeConstraint,
     MotionType,
     pointConstraint,
+    type RigidBody,
     rigidBody,
     sixDOFConstraint,
     sliderConstraint,
     swingTwistConstraint,
 } from '../../src';
+import type { ConstraintId } from '../../src/constraints/constraint-id';
 import type { ConstraintBase } from '../../src/constraints/constraints';
 import type { World } from '../../src/world';
 import { createTestWorld } from '../helpers';
@@ -42,6 +44,7 @@ const settings = {
 
 type ConstraintApi = {
     create(world: World, settings: object): ConstraintBase;
+    get(world: World, id: ConstraintId): ConstraintBase | undefined;
     remove(world: World, constraint: ConstraintBase): void;
 };
 
@@ -96,5 +99,29 @@ describe.each(Object.entries(types))('removing a %s constraint that is already r
         expect(second).not.toBe(first);
         expect(world.constraints.list).toEqual([first.id, second.id]);
         expect(a.constraintIds).toEqual([first.id, second.id]);
+    });
+});
+
+describe.each(Object.entries(types))('getting a %s constraint by the id of a removed one', (_name, api) => {
+    const removals: Record<string, (world: World, constraint: ConstraintBase, body: RigidBody) => void> = {
+        'after remove': (world, constraint) => api.remove(world, constraint),
+        'after its body was removed': (world, _constraint, body) => rigidBody.remove(world, body),
+    };
+
+    test.each(Object.entries(removals))('is undefined %s, and once its object is reused', (_when, removeIt) => {
+        const { world, a, b, c } = createWorldWithBodies();
+        const removed = api.create(world, { ...settings, bodyIdA: a.id, bodyIdB: b.id });
+        const oldId = removed.id;
+        expect(api.get(world, oldId)).toBe(removed);
+
+        removeIt(world, removed, b);
+        expect(api.get(world, oldId)).toBeUndefined();
+
+        // the old reference is the new constraint now, only the id tells them apart
+        const reused = api.create(world, { ...settings, bodyIdA: a.id, bodyIdB: c.id });
+        expect(reused).toBe(removed);
+        expect(reused.id).not.toBe(oldId);
+        expect(api.get(world, oldId)).toBeUndefined();
+        expect(api.get(world, reused.id)).toBe(reused);
     });
 });

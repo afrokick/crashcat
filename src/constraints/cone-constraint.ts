@@ -227,7 +227,13 @@ export function create(world: World, settings: ConeConstraintSettings): ConeCons
     return constraint;
 }
 
-/** remove a cone constraint. does nothing if it is already removed, which removing one of its bodies does too */
+/**
+ * remove a cone constraint.
+ *
+ * constraint objects are pooled: once a constraint is removed, by this or with either of its bodies, a reference to it is
+ * dead. removing a dead reference does nothing until a later `create` reuses the object, then it removes that new constraint.
+ * where a constraint can be removed elsewhere, keep its `id` and look it up with `get` first
+ */
 export function remove(world: World, constraint: ConeConstraint): void {
     if (constraint._pooled) return;
 
@@ -253,7 +259,7 @@ export function remove(world: World, constraint: ConeConstraint): void {
     pool.freeIndices.push(constraint.index);
 }
 
-/** Get cone constraint by id */
+/** Get cone constraint by id. undefined once that constraint is removed, also when its object is reused */
 export function get(world: World, id: ConstraintId): ConeConstraint | undefined {
     const pool = world.constraints.pools[ConstraintType.CONE] as ConstraintPool<ConeConstraint> | undefined;
     if (!pool) return undefined;

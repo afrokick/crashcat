@@ -490,6 +490,12 @@ Constraints connect bodies together to create complex mechanical systems like ra
 
 <Snippet source="./constraints.ts" select="basic" />
 
+**⚠️ Storing references to constraints**
+
+Constraints are pooled like bodies. A constraint is removed by `remove`, and with either of its bodies by `rigidBody.remove`. From then on a reference to the constraint object is dead: the next `create` of the same type can reuse the object, and removing or changing it through the old reference affects the new constraint. Store `constraint.id` instead and look the constraint up with `get(world, id)`, which returns `undefined` for the id of a removed constraint.
+
+<Snippet source="./constraints.ts" select="object-pooling" />
+
 ### Constraint Types
 
 crashcat supports the following constraint types:

@@ -267,7 +267,13 @@ export function create(world: World, settings: FixedConstraintSettings): FixedCo
     return constraint;
 }
 
-/** remove a fixed constraint. does nothing if it is already removed, which removing one of its bodies does too */
+/**
+ * remove a fixed constraint.
+ *
+ * constraint objects are pooled: once a constraint is removed, by this or with either of its bodies, a reference to it is
+ * dead. removing a dead reference does nothing until a later `create` reuses the object, then it removes that new constraint.
+ * where a constraint can be removed elsewhere, keep its `id` and look it up with `get` first
+ */
 export function remove(world: World, constraint: FixedConstraint): void {
     if (constraint._pooled) return;
 
@@ -293,7 +299,7 @@ export function remove(world: World, constraint: FixedConstraint): void {
     pool.freeIndices.push(constraint.index);
 }
 
-/** get fixed constraint by id */
+/** get fixed constraint by id. undefined once that constraint is removed, also when its object is reused */
 export function get(world: World, id: ConstraintId): FixedConstraint | undefined {
     const pool = world.constraints.pools[ConstraintType.FIXED] as ConstraintPool<FixedConstraint> | undefined;
     if (!pool) return undefined;
