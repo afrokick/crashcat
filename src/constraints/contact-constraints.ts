@@ -11,6 +11,7 @@ import * as manifold from '../manifold/manifold';
 import type { Pairs } from '../pairs';
 import { getShapeMaterial } from '../shapes/shapes';
 import { MIN_NORMAL } from '../utils/float';
+import { sortIndices } from '../utils/sort-indices';
 import type { WorldSettings } from '../world-settings';
 import { combineMaterial } from './combine-material';
 import * as angularFrictionConstraintPart from './constraint-part/angular-friction-constraint-part';
@@ -1993,6 +1994,21 @@ export function computeContactSortKey(
     out.sortKeyLow = _sortKeyLow;
 }
 
+/** whether contact constraint a is solved before b: by sort key, then body a id, then body b id */
+function isContactSolvedBefore(aIdx: number, bIdx: number, contactConstraints: ContactConstraints, bodies: Bodies): boolean {
+    const a = contactConstraints.pool[aIdx];
+    const b = contactConstraints.pool[bIdx];
+
+    if (a.sortKeyHigh !== b.sortKeyHigh) return a.sortKeyHigh < b.sortKeyHigh;
+    if (a.sortKeyLow !== b.sortKeyLow) return a.sortKeyLow < b.sortKeyLow;
+
+    const bodyAIdA = bodies.pool[a.bodyIndexA].id;
+    const bodyAIdB = bodies.pool[b.bodyIndexA].id;
+    if (bodyAIdA !== bodyAIdB) return bodyAIdA < bodyAIdB;
+
+    return bodies.pool[a.bodyIndexB].id < bodies.pool[b.bodyIndexB].id;
+}
+
 /**
  * Sort contact constraint indices for deterministic solving.
  * Sorts by:
@@ -2001,30 +2017,6 @@ export function computeContactSortKey(
  * 3. Body B ID
  */
 export function sortContactIndices(contactConstraints: ContactConstraints, bodies: Bodies, contactIndices: number[]): void {
-    contactIndices.sort((aIdx, bIdx) => {
-        const a = contactConstraints.pool[aIdx];
-        const b = contactConstraints.pool[bIdx];
-
-        if (!a || !b) return 0;
-
-        // primary sort: sort key
-        if (a.sortKeyHigh !== b.sortKeyHigh) {
-            return a.sortKeyHigh - b.sortKeyHigh;
-        }
-        if (a.sortKeyLow !== b.sortKeyLow) {
-            return a.sortKeyLow - b.sortKeyLow;
-        }
-
-        // secondary sort: body a id
-        const bodyAIdA = bodies.pool[a.bodyIndexA]?.id ?? 0;
-        const bodyAIdB = bodies.pool[b.bodyIndexA]?.id ?? 0;
-        if (bodyAIdA !== bodyAIdB) {
-            return bodyAIdA - bodyAIdB;
-        }
-
-        // tertiary sort: body b id
-        const bodyBIdA = bodies.pool[a.bodyIndexB]?.id ?? 0;
-        const bodyBIdB = bodies.pool[b.bodyIndexB]?.id ?? 0;
-        return bodyBIdA - bodyBIdB;
-    });
+    if (contactIndices.length < 2) return;
+    sortIndices(contactIndices, isContactSolvedBefore, contactConstraints, bodies);
 }
