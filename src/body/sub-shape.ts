@@ -15,9 +15,12 @@ export type PopResult = {
 
 /** create new sub shape id builder in empty state */
 export function builder(): SubShapeIdBuilder {
+    // currentBit goes first: v8 shares the kind of an object's first field between all objects starting with the same name,
+    // so one `{ value: something else than a number }` anywhere in the application would make every write to value, which
+    // is too large for a small integer, a heap allocation
     return {
-        value: EMPTY_SUB_SHAPE_ID,
         currentBit: 0,
+        value: EMPTY_SUB_SHAPE_ID,
     };
 }
 
@@ -58,20 +61,15 @@ export function push(outBuilder: SubShapeIdBuilder, source: SubShapeIdBuilder, i
         throw new Error(`SubShapeID bit overflow: ${source.currentBit + numBits} > ${MAX_SUB_SHAPE_ID_BITS}`);
     }
 
-    // copy source state
-    outBuilder.value = source.value;
-    outBuilder.currentBit = source.currentBit;
+    const currentBit = source.currentBit;
 
     // clear the bits at the target position
     const levelMask = numBits === MAX_SUB_SHAPE_ID_BITS ? 0xffffffff : (1 << numBits) - 1;
-    const mask = levelMask << outBuilder.currentBit;
-
-    outBuilder.value = (outBuilder.value & ~mask) >>> 0;
+    const mask = levelMask << currentBit;
 
     // set the new bits at the target position
-    outBuilder.value = (outBuilder.value | (id << outBuilder.currentBit)) >>> 0;
-
-    outBuilder.currentBit += numBits;
+    outBuilder.value = ((source.value & ~mask) | (id << currentBit)) >>> 0;
+    outBuilder.currentBit = currentBit + numBits;
 }
 
 /** push index onto sub shape id path */
@@ -82,7 +80,8 @@ export function pushIndex(out: SubShapeIdBuilder, source: SubShapeIdBuilder, ind
 }
 
 export function popResult(): PopResult {
-    return { value: 0, remainder: EMPTY_SUB_SHAPE_ID };
+    // remainder goes first for the same reason as currentBit in builder()
+    return { remainder: EMPTY_SUB_SHAPE_ID, value: 0 };
 }
 
 const _popResult = /* @__PURE__ */ popResult();
