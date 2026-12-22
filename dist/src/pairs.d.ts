@@ -57,6 +57,8 @@ export type Pairs = {
      * (invariant: flag set ⟺ index present here); insertion order is deterministic.
      */
     moved: number[];
+    /** number of queued entries in moved: the list keeps its length, so refilling it every step does not grow it anew */
+    movedCount: number;
     /**
      * how far into the active body list this step's pairs have been found. a body a contact wakes during the
      * narrowphase lands past it, and still needs its own pairs this step (emitWokenBodyPairs).

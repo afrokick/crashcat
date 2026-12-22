@@ -1,5 +1,6 @@
 import { type Vec3 } from 'math';
 import type { World } from '../world.js';
+import type { WorldSettings } from '../world-settings.js';
 import type { MotionProperties } from './motion-properties.js';
 import type { RigidBody } from './rigid-body.js';
 /** sentinel value indicating a body is not in the active bodies list (sleeping or static) */
@@ -14,7 +15,7 @@ export declare function getSleepTestPoints(body: RigidBody, outPoints: [Vec3, Ve
 /** reset the sleep test spheres to center around the given points with radius 0 */
 export declare function resetSleepTestSpheres(mp: MotionProperties, points: [Vec3, Vec3, Vec3]): void;
 /** update the sleep state of a body, returns true if the body can sleep, false if it cannot */
-export declare function updateSleepState(body: RigidBody, deltaTime: number, maxMovement: number, timeBeforeSleep: number): boolean;
+export declare function updateSleepState(body: RigidBody, sleeping: WorldSettings['sleeping'], deltaTime: number): boolean;
 /** reset the sleep timer for a body (called when body is activated or velocity is set) */
 export declare function resetSleepTimer(body: RigidBody): void;
 /** adds a body to the active bodies list, alled when a body wakes up or is created as non-sleeping */

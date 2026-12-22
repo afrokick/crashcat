@@ -1,5 +1,7 @@
 import { type Vec3 } from 'math';
-import { type CollideShapeCollector, type CollideShapeHit } from './collide-shape-vs-shape.js';
+import type { Shape } from '../shapes/shapes.js';
+import { type CollideShapeCollector, type CollideShapeHit, type CollideShapeSettings } from './collide-shape-vs-shape.js';
+import { type Placements } from './placed-collide.js';
 export type VoidedFeature = {
     /** feature position (world space) */
     feature: Vec3;
@@ -78,3 +80,5 @@ export declare class InternalEdgeRemovingCollector implements CollideShapeCollec
     /** forward a hit to the chained collector and void its features */
     private chainAndVoid;
 }
+/** collideShapeVsShapeWithInternalEdgeRemoval for placed shapes */
+export declare function collidePlacedWithInternalEdgeRemoval(collector: CollideShapeCollector, settings: CollideShapeSettings, shapeA: Shape, shapeB: Shape, placements: Placements): void;

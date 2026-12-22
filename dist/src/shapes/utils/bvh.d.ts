@@ -39,7 +39,14 @@ export declare function nodeSplitAxis(buffer: number[], offset: number): number;
 export declare function nodeGetBounds(out: Box3, buffer: number[], offset: number): void;
 /** get center of node bounds */
 export declare function nodeGetCenter(out: Vec3, buffer: number[], offset: number): void;
+/** whether node a's center is at most as far from a point as node b's center */
+export declare function nodeIsCloser(buffer: number[], offsetA: number, offsetB: number, point: Vec3): boolean;
 /** test ray-AABB intersection using node bounds directly */
 export declare function nodeIntersectsRay(buffer: number[], offset: number, originX: number, originY: number, originZ: number, dirX: number, dirY: number, dirZ: number, near: number, far: number): boolean;
+/**
+ * test AABB-AABB intersection using node bounds directly, with the box as a whole.
+ * for functions too large to have this inlined, where every bound passed as a number would be a heap allocation
+ */
+export declare function nodeIntersectsBox3(buffer: number[], offset: number, box: Box3): boolean;
 /** test AABB-AABB intersection using node bounds directly */
 export declare function nodeIntersectsBox(buffer: number[], offset: number, boxMinX: number, boxMinY: number, boxMinZ: number, boxMaxX: number, boxMaxY: number, boxMaxZ: number): boolean;

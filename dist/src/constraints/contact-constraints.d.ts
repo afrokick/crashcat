@@ -210,13 +210,11 @@ export declare function storeAppliedImpulses(contactConstraints: ContactConstrai
  * @param contactConstraints contact constraint state
  * @param bodies body array
  * @param constraintIndices indices of constraints to solve (from island)
- * @param penetrationSlop allowed penetration before correction
- * @param baumgarteFactor position correction factor 0-1
- * @param maxPenetrationDistance maximum distance to correct in a single iteration
+ * @param solverSettings allowed penetration, position correction factor and maximum correction in a single iteration
  * @returns true if any impulses were applied
  *
  */
-export declare function solvePositionConstraintsForIsland(contactConstraints: ContactConstraints, bodies: Bodies, constraintIndices: number[], penetrationSlop: number, baumgarteFactor: number, maxPenetrationDistance: number): boolean;
+export declare function solvePositionConstraintsForIsland(contactConstraints: ContactConstraints, bodies: Bodies, constraintIndices: number[], solverSettings: WorldSettings['solver']): boolean;
 /**
  * the contact's sort key: the 64 bit fnv-1a hash of body id a, sub shape id a, body id b, sub shape id b, each id
  * as its little endian bytes (a body id as 8: index then sequence), stored as two u32 halves

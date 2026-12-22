@@ -4,7 +4,7 @@ import type { CastRayCollector, CastRaySettings } from '../collision/cast-ray-vs
 import type { CastShapeCollector, CastShapeSettings } from '../collision/cast-shape-vs-shape.js';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape.js';
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape.js';
-import type { ConvexShape, Shape } from './shapes.js';
+import type { CollideShapeVsShapeFn, ConvexShape, Shape } from './shapes.js';
 /** a convex shape is a single leaf with a single material */
 export declare function getConvexMaterial(shape: ConvexShape, subShapeId: SubShapeId): number;
 /** cast ray implementation for convex shapes */
@@ -15,7 +15,7 @@ export declare function collidePointVsConvex(collector: CollidePointCollector, s
  * World-space entry point for convex vs convex collision detection.
  * Transforms shapes into local space and delegates to collideConvexVsConvexLocal.
  */
-export declare function collideConvexVsConvex(collector: CollideShapeCollector, settings: CollideShapeSettings, shapeA: Shape, subShapeIdA: number, _subShapeIdBitsA: number, posAX: number, posAY: number, posAZ: number, quatAX: number, quatAY: number, quatAZ: number, quatAW: number, scaleAX: number, scaleAY: number, scaleAZ: number, shapeB: Shape, subShapeIdB: number, _subShapeIdBitsB: number, posBX: number, posBY: number, posBZ: number, quatBX: number, quatBY: number, quatBZ: number, quatBW: number, scaleBX: number, scaleBY: number, scaleBZ: number): void;
+export declare const collideConvexVsConvex: CollideShapeVsShapeFn;
 /**
  * Local-space collision detection for convex vs convex.
  * Operates in shape A's local space. Shape B's transform is relative to A.

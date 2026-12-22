@@ -50,8 +50,6 @@ export type Points = {
     size: number;
 };
 export declare function createPoints(capacity: number): Points;
-/** new triangle indices produced by addPoint */
-export type NewTriangles = number[];
 export type EpaConvexHullBuilderState = {
     /** triangle pool double storage, stride TRI_FLOAT_STRIDE */
     triFloat: number[];
@@ -61,6 +59,8 @@ export type EpaConvexHullBuilderState = {
     triangleFreeHead: number;
     /** priority queue of triangle indices (binary heap keyed by closestLengthSq) */
     queue: number[];
+    /** number of triangles in `queue`: the list keeps its length, as emptying it would drop its storage and grow it anew */
+    queueSize: number;
     /** flat stride-3 vertex positions (aliases the support-point y store) */
     positions: number[];
     /** flat DFS stack, stride STACK_STRIDE */
@@ -69,6 +69,10 @@ export type EpaConvexHullBuilderState = {
     edges: number[];
     /** number of edges currently stored in `edges` */
     edgesSize: number;
+    /** triangles created by the last addPoint that succeeded, one per edge: the first `edgesSize` entries */
+    newTriangles: number[];
+    /** squared distance at which addPoint stops queueing triangles. a field, as an argument would be a heap allocation per call */
+    closestDistSq: number;
 };
 export declare function init(): EpaConvexHullBuilderState;
 export declare function linkTriangle(state: EpaConvexHullBuilderState, t1: number, edge1: number, t2: number, edge2: number): void;
@@ -83,4 +87,4 @@ export declare function findFacingTriangle(state: EpaConvexHullBuilderState, poi
 export declare function freeTriangle(state: EpaConvexHullBuilderState, tri: number): void;
 export declare function unlinkTriangle(state: EpaConvexHullBuilderState, tri: number): void;
 export declare function findEdge(state: EpaConvexHullBuilderState, facingTriangle: number, pointOffset: number): boolean;
-export declare function addPoint(state: EpaConvexHullBuilderState, facingTriangle: number, idx: number, closestDistSq: number, outTriangles: NewTriangles): boolean;
+export declare function addPoint(state: EpaConvexHullBuilderState, facingTriangle: number, idx: number): boolean;

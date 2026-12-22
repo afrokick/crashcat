@@ -14,12 +14,20 @@ export type Islands = {
     bodyIslands: number[];
     /** contact links: contact index -> minimum active body index */
     contactLinks: number[];
+    /** number of valid entries in contactLinks */
+    numContactLinks: number;
     /** constraint links: active constraint index -> minimum active body index */
     constraintLinks: number[];
     /** active constraint IDs in order (dense array of active constraints) */
     constraintIds: ConstraintId[];
-    /** finalized islands data (available after finalize() is called) */
+    /** number of valid entries in constraintLinks and constraintIds */
+    numConstraintLinks: number;
+    /** finalized islands data, largest first (available after finalize() is called) */
     islands: Island[];
+    /** island objects in build order, one per island of the busiest step so far: they and their lists are reused across steps */
+    pool: Island[];
+    /** scratch for ordering the islands by size: number of islands per size, then the next place for each size */
+    sizePlaces: number[];
 };
 /** island data after finalization */
 export type Island = {
@@ -31,6 +39,12 @@ export type Island = {
     contactIndices: number[];
     /** constraint IDs in this island (packed ConstraintId with type, index, seq) */
     constraintIds: ConstraintId[];
+    /** @internal entries of bodyIndices written so far, while finalize fills it */
+    numBodies: number;
+    /** @internal entries of contactIndices written so far, while finalize fills it */
+    numContacts: number;
+    /** @internal entries of constraintIds written so far, while finalize fills it */
+    numConstraints: number;
     /** number of velocity solver iterations for this island */
     numVelocitySteps: number;
     /** number of position solver iterations for this island */

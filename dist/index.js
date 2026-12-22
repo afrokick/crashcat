@@ -65,14 +65,6 @@ function dof(translationX, translationY, translationZ, rotationX, rotationY, rot
 	if (rotationZ) dof |= 32;
 	return dof;
 }
-//#endregion
-//#region node_modules/.pnpm/math@0.1.0/node_modules/math/dist/core/scalar.js
-/**
-* Clamp a value between min and max
-*/
-const clamp = (value, min, max) => {
-	return Math.max(min, Math.min(max, value));
-};
 Math.PI * 2;
 const DEGREES_TO_RADIANS = Math.PI / 180;
 180 / Math.PI;
@@ -213,19 +205,6 @@ function set$7(out, x, y, z) {
 	out[0] = x;
 	out[1] = y;
 	out[2] = z;
-	return out;
-}
-/**
-* Sets all components of a vec3 to the given scalar value
-*
-* @param out the receiving vector
-* @param s scalar value to set
-* @returns out
-*/
-function setScalar(out, s) {
-	out[0] = s;
-	out[1] = s;
-	out[2] = s;
 	return out;
 }
 /**
@@ -455,24 +434,6 @@ function perpendicular(out, a) {
 		out[1] = a[2] * invLen;
 		out[2] = -a[1] * invLen;
 	}
-	return out;
-}
-/**
-* Performs a linear interpolation between two vec3's
-*
-* @param out the receiving vector
-* @param a the first operand
-* @param b the second operand
-* @param t interpolation amount, in the range [0-1], between the two inputs
-* @returns out
-*/
-function lerp(out, a, b, t) {
-	const ax = a[0];
-	const ay = a[1];
-	const az = a[2];
-	out[0] = ax + t * (b[0] - ax);
-	out[1] = ay + t * (b[1] - ay);
-	out[2] = az + t * (b[2] - az);
 	return out;
 }
 /**
@@ -3536,7 +3497,8 @@ function encapsulatePoint(sphere, point) {
 	}
 }
 /** update the sleep state of a body, returns true if the body can sleep, false if it cannot */
-function updateSleepState(body, deltaTime, maxMovement, timeBeforeSleep) {
+function updateSleepState(body, sleeping, deltaTime) {
+	const maxMovement = sleeping.pointVelocitySleepThreshold * sleeping.timeBeforeSleep;
 	const mp = body.motionProperties;
 	if (!mp.allowSleeping || body.sensor) return false;
 	getSleepTestPoints(body, _updateSleepState_points);
@@ -3549,7 +3511,7 @@ function updateSleepState(body, deltaTime, maxMovement, timeBeforeSleep) {
 		}
 	}
 	mp.sleepTestTimer += deltaTime;
-	return mp.sleepTestTimer >= timeBeforeSleep;
+	return mp.sleepTestTimer >= sleeping.timeBeforeSleep;
 }
 const _resetSleepTimer_points = [
 	create$47(),
@@ -4731,8 +4693,8 @@ const EMPTY_SUB_SHAPE_ID = 4294967295;
 /** create new sub shape id builder in empty state */
 function builder() {
 	return {
-		value: EMPTY_SUB_SHAPE_ID,
-		currentBit: 0
+		currentBit: 0,
+		value: EMPTY_SUB_SHAPE_ID
 	};
 }
 /**
@@ -4763,12 +4725,10 @@ function pop(out, subShapeID, numBits) {
 /** push a new level onto the sub shape id */
 function push(outBuilder, source, id, numBits) {
 	if (source.currentBit + numBits > 32) throw new Error(`SubShapeID bit overflow: ${source.currentBit + numBits} > 32`);
-	outBuilder.value = source.value;
-	outBuilder.currentBit = source.currentBit;
-	const mask = (numBits === 32 ? 4294967295 : (1 << numBits) - 1) << outBuilder.currentBit;
-	outBuilder.value = (outBuilder.value & ~mask) >>> 0;
-	outBuilder.value = (outBuilder.value | id << outBuilder.currentBit) >>> 0;
-	outBuilder.currentBit += numBits;
+	const currentBit = source.currentBit;
+	const mask = (numBits === 32 ? 4294967295 : (1 << numBits) - 1) << currentBit;
+	outBuilder.value = (source.value & ~mask | id << currentBit) >>> 0;
+	outBuilder.currentBit = currentBit + numBits;
 }
 /** push index onto sub shape id path */
 function pushIndex(out, source, index, count) {
@@ -4777,8 +4737,8 @@ function pushIndex(out, source, index, count) {
 }
 function popResult() {
 	return {
-		value: 0,
-		remainder: EMPTY_SUB_SHAPE_ID
+		remainder: EMPTY_SUB_SHAPE_ID,
+		value: 0
 	};
 }
 const _popResult = /* @__PURE__ */ popResult();
@@ -4880,7 +4840,8 @@ function resetCachedManifold(m) {
 	m.frictionLambda2 = 0;
 	m.angularFrictionLambda = 0;
 	m.flags = 0;
-	for (const point of m.contactPoints) {
+	for (let i = 0; i < m.contactPoints.length; i++) {
+		const point = m.contactPoints[i];
 		zero$1(point.position1);
 		zero$1(point.position2);
 		point.normalLambda = 0;
@@ -5156,6 +5117,7 @@ function init$7() {
 		firstContact: [],
 		collidingPairCount: 0,
 		moved: [],
+		movedCount: 0,
 		activeReadIndex: 0
 	};
 }
@@ -5163,7 +5125,7 @@ function init$7() {
 function markMoved(pairs, body) {
 	if (body.inMoveSet) return;
 	body.inMoveSet = true;
-	pairs.moved.push(body.index);
+	pairs.moved[pairs.movedCount++] = body.index;
 }
 /**
 * Pack a record index and side into a single pair edge key.
@@ -5380,7 +5342,7 @@ function findCollidingPairs(world, speculativeContactDistance, listener) {
 	const pool = world.bodies.pool;
 	pairs.collidingPairCount = 0;
 	const moved = pairs.moved;
-	for (let i = 0; i < moved.length; i++) {
+	for (let i = 0; i < pairs.movedCount; i++) {
 		const body = pool[moved[i]];
 		if (body._pooled || body.dbvtNode === -1 || body.broadphaseLayer === -1) continue;
 		const objectLayer = body.objectLayer;
@@ -5394,7 +5356,7 @@ function findCollidingPairs(world, speculativeContactDistance, listener) {
 			intersectAABBFatLeaves(world, tree, _discovery_expandedFatAABB, PairDiscoveryVisitor);
 		}
 	}
-	const discoveredCount = moved.length;
+	const discoveredCount = pairs.movedCount;
 	const contacts = world.contacts;
 	const records = pairs.records;
 	const numSlots = records.length / 6;
@@ -5424,8 +5386,8 @@ function findCollidingPairs(world, speculativeContactDistance, listener) {
 		if (!emitted && pairs.firstContact[rec] !== -1) destroyPairChain(contacts, pairs, rec, listener, false);
 	}
 	for (let i = 0; i < discoveredCount; i++) pool[moved[i]].inMoveSet = false;
-	if (moved.length > discoveredCount) moved.copyWithin(0, discoveredCount);
-	moved.length -= discoveredCount;
+	if (pairs.movedCount > discoveredCount) moved.copyWithin(0, discoveredCount, pairs.movedCount);
+	pairs.movedCount -= discoveredCount;
 	pairs.activeReadIndex = world.bodies.activeBodyCount;
 }
 const _woken_fatReach = /* @__PURE__ */ create$38();
@@ -5678,6 +5640,42 @@ function combineMaterial(valueA, valueB, modeA, modeB) {
 	}
 }
 //#endregion
+//#region src/utils/sort-indices.ts
+/** runs up to this long are insertion sorted, longer ones merged */
+const RUN_LENGTH = 16;
+const _merged = [];
+/**
+* Stable in place sort of a list of indices, with whatever `isBefore` needs to look them up passed through as two contexts.
+*
+* For lists sorted on every step, where Array.sort allocates its work lists on every call and a comparator that captures
+* its state is one more allocation. A merge sort over one kept scratch list: once that has grown it allocates nothing.
+*/
+function sortIndices(indices, isBefore, contextA, contextB) {
+	const count = indices.length;
+	for (let start = 0; start < count; start += RUN_LENGTH) {
+		const end = Math.min(start + RUN_LENGTH, count);
+		for (let i = start + 1; i < end; i++) {
+			const index = indices[i];
+			let j = i - 1;
+			while (j >= start && isBefore(index, indices[j], contextA, contextB)) {
+				indices[j + 1] = indices[j];
+				j--;
+			}
+			indices[j + 1] = index;
+		}
+	}
+	for (let width = RUN_LENGTH; width < count; width *= 2) for (let start = 0; start + width < count; start += width * 2) {
+		const middle = start + width;
+		const end = Math.min(middle + width, count);
+		if (!isBefore(indices[middle], indices[middle - 1], contextA, contextB)) continue;
+		let left = start;
+		let right = middle;
+		const length = end - start;
+		for (let i = 0; i < length; i++) _merged[i] = left === middle || right < end && isBefore(indices[right], indices[left], contextA, contextB) ? indices[right++] : indices[left++];
+		for (let i = 0; i < length; i++) indices[start + i] = _merged[i];
+	}
+}
+//#endregion
 //#region src/constraints/constraint-id.ts
 const CONSTRAINT_INDEX_BITS = 24;
 const CONSTRAINT_TYPE_BITS = 4;
@@ -5881,8 +5879,16 @@ function getConstraintSortFields(out, constraints, constraintId) {
 	const constraint = pool.constraints[index];
 	def.getSortFields(out, constraint);
 }
-const _sortFieldsA = /* @__PURE__ */ createConstraintSortFields();
-const _sortFieldsB = /* @__PURE__ */ createConstraintSortFields();
+const _sortFields = /* @__PURE__ */ createConstraintSortFields();
+const _sortConstraintIds_places = [];
+const _sortConstraintIds_ids = [];
+const _sortConstraintIds_priorities = [];
+const _sortConstraintIds_indices = [];
+/** whether the constraint at place a is solved before the one at place b: by priority, then constraint index */
+function isConstraintSolvedBefore(a, b, priorities, indices) {
+	if (priorities[a] !== priorities[b]) return priorities[a] < priorities[b];
+	return indices[a] < indices[b];
+}
 /**
 * sort constraint IDs for deterministic solving.
 * sorts by:
@@ -5890,12 +5896,22 @@ const _sortFieldsB = /* @__PURE__ */ createConstraintSortFields();
 * - 2. constraint index (for determinism when priorities equal)
 */
 function sortConstraintIds(constraints, constraintIds) {
-	constraintIds.sort((aId, bId) => {
-		getConstraintSortFields(_sortFieldsA, constraints, aId);
-		getConstraintSortFields(_sortFieldsB, constraints, bId);
-		if (_sortFieldsA.priority !== _sortFieldsB.priority) return _sortFieldsA.priority - _sortFieldsB.priority;
-		return _sortFieldsA.index - _sortFieldsB.index;
-	});
+	const count = constraintIds.length;
+	if (count < 2) return;
+	const places = _sortConstraintIds_places;
+	if (places.length > count) places.length = count;
+	let sorted = true;
+	for (let i = 0; i < count; i++) {
+		getConstraintSortFields(_sortFields, constraints, constraintIds[i]);
+		places[i] = i;
+		_sortConstraintIds_ids[i] = constraintIds[i];
+		_sortConstraintIds_priorities[i] = _sortFields.priority;
+		_sortConstraintIds_indices[i] = _sortFields.index;
+		if (i > 0 && isConstraintSolvedBefore(i, i - 1, _sortConstraintIds_priorities, _sortConstraintIds_indices)) sorted = false;
+	}
+	if (sorted) return;
+	sortIndices(places, isConstraintSolvedBefore, _sortConstraintIds_priorities, _sortConstraintIds_indices);
+	for (let i = 0; i < count; i++) constraintIds[i] = _sortConstraintIds_ids[places[i]];
 }
 /** update sleeping state for all constraints based on their connected bodies sleeping states */
 function updateSleeping(constraintsState, bodies) {
@@ -6125,6 +6141,13 @@ function computeMassProperties(out, shape) {
 	shapeDefs[shape.type].computeMassProperties(out, shape);
 	return out;
 }
+/**
+* the same sub shape id, but the empty one, which every body with a single shape has, as a constant: shape definitions are
+* called through a table, and an id read from a field or a list would be a heap allocation per call
+*/
+function withoutBoxingEmpty(subShapeId) {
+	return subShapeId === 4294967295 ? EMPTY_SUB_SHAPE_ID : subShapeId;
+}
 const _supportingFaceResult = /* @__PURE__ */ createSupportingFaceResult();
 /**
 * Computes the supporting face, takes a local-space direction and returns face vertices in world space.
@@ -6136,6 +6159,13 @@ const _supportingFaceResult = /* @__PURE__ */ createSupportingFaceResult();
 * @param scale scale in local space of the shape
 */
 function getShapeSupportingFace(out, shape, subShapeId, localDirection, transform, scale) {
+	_supportingFaceSubShapeId[0] = subShapeId;
+	computeSupportingFace(out, shape, localDirection, transform, scale);
+}
+/** the sub shape id of the supporting face to compute, a list of one number */
+const _supportingFaceSubShapeId = [.5];
+function computeSupportingFace(out, shape, localDirection, transform, scale) {
+	const subShapeId = withoutBoxingEmpty(_supportingFaceSubShapeId[0]);
 	copy$5(_supportingFaceResult.transform, transform);
 	copy$9(_supportingFaceResult.scale, scale);
 	shapeDefs[shape.type].getSupportingFace(_supportingFaceResult, localDirection, shape, subShapeId);
@@ -6164,6 +6194,16 @@ function getShapeInnerRadius(shape) {
 * (jolt: ScaleHelpers::RotateScale behind the child's TransformScale)
 */
 function transformScale(out, rotation, scaleX, scaleY, scaleZ) {
+	out[0] = scaleX;
+	out[1] = scaleY;
+	out[2] = scaleZ;
+	return rotateScale(out, rotation);
+}
+/** {@link transformScale} in place. it is too large to be inlined, where scales passed as numbers would be heap allocations */
+function rotateScale(scale, rotation) {
+	const scaleX = scale[0];
+	const scaleY = scale[1];
+	const scaleZ = scale[2];
 	const x = rotation[0];
 	const y = rotation[1];
 	const z = rotation[2];
@@ -6173,12 +6213,7 @@ function transformScale(out, rotation, scaleX, scaleY, scaleZ) {
 	const dyz = scaleZ - scaleY;
 	const dzx = scaleX - scaleZ;
 	const uniform = dxy * dxy + dyz * dyz + dzx * dzx <= 1e-8;
-	if (identityDistanceSq <= 1e-12 || uniform) {
-		out[0] = scaleX;
-		out[1] = scaleY;
-		out[2] = scaleZ;
-		return out;
-	}
+	if (identityDistanceSq <= 1e-12 || uniform) return scale;
 	const r00 = 1 - 2 * (y * y + z * z);
 	const r01 = 2 * (x * y - w * z);
 	const r02 = 2 * (x * z + w * y);
@@ -6188,14 +6223,14 @@ function transformScale(out, rotation, scaleX, scaleY, scaleZ) {
 	const r20 = 2 * (x * z - w * y);
 	const r21 = 2 * (y * z + w * x);
 	const r22 = 1 - 2 * (x * x + y * y);
-	out[0] = scaleX * r00 * r00 + scaleY * r10 * r10 + scaleZ * r20 * r20;
-	out[1] = scaleX * r01 * r01 + scaleY * r11 * r11 + scaleZ * r21 * r21;
-	out[2] = scaleX * r02 * r02 + scaleY * r12 * r12 + scaleZ * r22 * r22;
-	return out;
+	scale[0] = scaleX * r00 * r00 + scaleY * r10 * r10 + scaleZ * r20 * r20;
+	scale[1] = scaleX * r01 * r01 + scaleY * r11 * r11 + scaleZ * r21 * r21;
+	scale[2] = scaleX * r02 * r02 + scaleY * r12 * r12 + scaleZ * r22 * r22;
+	return scale;
 }
 /** the material id of the leaf a sub shape id names, -1 for none */
 function getShapeMaterial(shape, subShapeId) {
-	return shapeDefs[shape.type].getMaterial(shape, subShapeId);
+	return shapeDefs[shape.type].getMaterial(shape, withoutBoxingEmpty(subShapeId));
 }
 //#endregion
 //#region src/shapes/empty-shape.ts
@@ -7514,6 +7549,116 @@ function reversedCastShapeVsShape(fn) {
 		return result;
 	};
 }
+const placements = [
+	0,
+	0,
+	.5,
+	.5,
+	.5,
+	.5,
+	.5,
+	.5,
+	.5,
+	1,
+	1,
+	1,
+	0,
+	0,
+	.5,
+	.5,
+	.5,
+	.5,
+	.5,
+	.5,
+	.5,
+	1,
+	1,
+	1
+];
+/** the placed form of each handler that has one, by the form that is registered in the dispatch table */
+const placedCollideFns = /* @__PURE__ */ new Map();
+/** the placed form of a handler, undefined for one that only takes numbers, such as a user's */
+function getPlacedCollideFn(fn) {
+	return placedCollideFns.get(fn);
+}
+/** the form of a placed handler to register in the dispatch table and to call with numbers */
+function placedCollideFn(placed) {
+	const fn = (collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) => {
+		placements[0] = subShapeIdA;
+		placements[1] = subShapeIdBitsA;
+		placements[2] = posAX;
+		placements[3] = posAY;
+		placements[4] = posAZ;
+		placements[5] = quatAX;
+		placements[6] = quatAY;
+		placements[7] = quatAZ;
+		placements[8] = quatAW;
+		placements[9] = scaleAX;
+		placements[10] = scaleAY;
+		placements[11] = scaleAZ;
+		placements[12] = subShapeIdB;
+		placements[13] = subShapeIdBitsB;
+		placements[14] = posBX;
+		placements[15] = posBY;
+		placements[16] = posBZ;
+		placements[17] = quatBX;
+		placements[18] = quatBY;
+		placements[19] = quatBZ;
+		placements[20] = quatBW;
+		placements[21] = scaleBX;
+		placements[22] = scaleBY;
+		placements[23] = scaleBZ;
+		placed(collector, settings, shapeA, shapeB, placements);
+	};
+	placedCollideFns.set(fn, placed);
+	return fn;
+}
+/** collide two shapes standing at the placements with the handler registered for the pair, or do nothing if there is none */
+function collidePlaced(collector, settings, shapeA, shapeB, p) {
+	const fn = collisionDispatch.collideFns.get(shapeA.type)?.get(shapeB.type);
+	if (!fn) return;
+	const placed = placedCollideFns.get(fn);
+	if (placed) {
+		placed(collector, settings, shapeA, shapeB, p);
+		return;
+	}
+	fn(collector, settings, shapeA, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], shapeB, p[12], p[13], p[14], p[15], p[16], p[17], p[18], p[19], p[20], p[21], p[22], p[23]);
+}
+/** read one shape's position, quaternion and scale into vectors. the shape's numbers start at `offset`: 0 or {@link PLACEMENT_B} */
+function readPlacement(position, quaternion, scale, p, offset) {
+	position[0] = p[offset + 2];
+	position[1] = p[offset + 3];
+	position[2] = p[offset + 4];
+	quaternion[0] = p[offset + 5];
+	quaternion[1] = p[offset + 6];
+	quaternion[2] = p[offset + 7];
+	quaternion[3] = p[offset + 8];
+	scale[0] = p[offset + 9];
+	scale[1] = p[offset + 10];
+	scale[2] = p[offset + 11];
+}
+/** write the placements of two bodies, each with its whole shape */
+function placeBodies(bodyA, bodyB) {
+	placeBody(0, bodyA);
+	placeBody(12, bodyB);
+	return placements;
+}
+function placeBody(offset, body) {
+	const position = body.position;
+	const quaternion = body.quaternion;
+	placements[offset] = EMPTY_SUB_SHAPE_ID;
+	placements[offset + 1] = 0;
+	placements[offset + 2] = position[0];
+	placements[offset + 3] = position[1];
+	placements[offset + 4] = position[2];
+	placements[offset + 5] = quaternion[0];
+	placements[offset + 6] = quaternion[1];
+	placements[offset + 7] = quaternion[2];
+	placements[offset + 8] = quaternion[3];
+	placements[offset + 9] = 1;
+	placements[offset + 10] = 1;
+	placements[offset + 11] = 1;
+}
 //#endregion
 //#region src/collision/collide-shape-vs-shape.ts
 function createCollideShapeHit() {
@@ -7680,6 +7825,22 @@ function createInvertedCollector() {
 		}
 	};
 }
+/** reversedCollideShapeVsShape for a placed handler */
+function reversedPlacedCollide(placed) {
+	const invertedCollector = createInvertedCollector();
+	return (collector, settings, shapeA, shapeB, placements) => {
+		for (let i = 0; i < 12; i++) {
+			const a = placements[i];
+			placements[i] = placements[12 + i];
+			placements[12 + i] = a;
+		}
+		invertedCollector.bodyIdB = collector.bodyIdB;
+		invertedCollector.base = collector;
+		placed(invertedCollector, settings, shapeB, shapeA, placements);
+		invertedCollector.base = null;
+		invertedCollector.bodyIdB = -1;
+	};
+}
 /**
 * Wraps a collision function to swap shape A and B arguments.
 * Used when registering bidirectional collision handlers.
@@ -7688,6 +7849,8 @@ function createInvertedCollector() {
 * @returns A new function that calls fn with A and B swapped
 */
 function reversedCollideShapeVsShape(fn) {
+	const placed = getPlacedCollideFn(fn);
+	if (placed) return placedCollideFn(reversedPlacedCollide(placed));
 	const invertedCollector = createInvertedCollector();
 	return (collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) => {
 		invertedCollector.bodyIdB = collector.bodyIdB;
@@ -7702,10 +7865,10 @@ function reversedCollideShapeVsShape(fn) {
 //#region src/collision/closest-points.ts
 function createBarycentricCoordinatesResult() {
 	return {
+		isValid: false,
 		u: 0,
 		v: 0,
-		w: 0,
-		isValid: false
+		w: 0
 	};
 }
 function computeBarycentricCoordinates2d(out, a, b, squaredTolerance) {
@@ -7879,7 +8042,9 @@ function computeClosestPointOnLine(out, a, b, squaredTolerance) {
 		copy$9(out.point, b);
 		out.pointSet = 2;
 	} else {
-		lerp(out.point, a, b, v);
+		out.point[0] = a[0] + v * (b[0] - a[0]);
+		out.point[1] = a[1] + v * (b[1] - a[1]);
+		out.point[2] = a[2] + v * (b[2] - a[2]);
 		out.pointSet = 3;
 	}
 }
@@ -7936,7 +8101,7 @@ function computeClosestPointOnTriangle(out, inA, inB, inC, mustIncludeC, squared
 		const ac2z = cz - az;
 		const acLengthSquared = ac2x * ac2x + ac2y * ac2y + ac2z * ac2z;
 		if (acLengthSquared > squaredTolerance) {
-			const v = clamp(-(ax * ac2x + ay * ac2y + az * ac2z) / acLengthSquared, 0, 1);
+			const v = Math.max(0, Math.min(1, -(ax * ac2x + ay * ac2y + az * ac2z) / acLengthSquared));
 			const qx = ax + ac2x * v;
 			const qy = ay + ac2y * v;
 			const qz = az + ac2z * v;
@@ -7954,7 +8119,7 @@ function computeClosestPointOnTriangle(out, inA, inB, inC, mustIncludeC, squared
 		const bc2z = inC[2] - inB[2];
 		const bcLengthSquared = bc2x * bc2x + bc2y * bc2y + bc2z * bc2z;
 		if (bcLengthSquared > squaredTolerance) {
-			const v = clamp(-(inB[0] * bc2x + inB[1] * bc2y + inB[2] * bc2z) / bcLengthSquared, 0, 1);
+			const v = Math.max(0, Math.min(1, -(inB[0] * bc2x + inB[1] * bc2y + inB[2] * bc2z) / bcLengthSquared));
 			const qx = inB[0] + bc2x * v;
 			const qy = inB[1] + bc2y * v;
 			const qz = inB[2] + bc2z * v;
@@ -7973,7 +8138,7 @@ function computeClosestPointOnTriangle(out, inA, inB, inC, mustIncludeC, squared
 			const ab2z = inB[2] - inA[2];
 			const abLengthSquared = ab2x * ab2x + ab2y * ab2y + ab2z * ab2z;
 			if (abLengthSquared > squaredTolerance) {
-				const v = clamp(-(inA[0] * ab2x + inA[1] * ab2y + inA[2] * ab2z) / abLengthSquared, 0, 1);
+				const v = Math.max(0, Math.min(1, -(inA[0] * ab2x + inA[1] * ab2y + inA[2] * ab2z) / abLengthSquared));
 				const qx = inA[0] + ab2x * v;
 				const qy = inA[1] + ab2y * v;
 				const qz = inA[2] + ab2z * v;
@@ -8065,9 +8230,12 @@ function computeClosestPointOnTriangle(out, inA, inB, inC, mustIncludeC, squared
 	out.point[1] = ny * scale;
 	out.point[2] = nz * scale;
 }
+const TETRAHEDRON_TOLERANCE = 1e-5;
+const TETRAHEDRON_SQUARED_TOLERANCE = TETRAHEDRON_TOLERANCE * TETRAHEDRON_TOLERANCE;
 const _otherResult_tet = /* @__PURE__ */ createClosestPointResult();
-function computeClosestPointOnTetrahedron(out, inA, inB, inC, inD, mustIncludeD, tolerance) {
-	const squaredTolerance = tolerance * tolerance;
+function computeClosestPointOnTetrahedron(out, inA, inB, inC, inD, mustIncludeD) {
+	const tolerance = TETRAHEDRON_TOLERANCE;
+	const squaredTolerance = TETRAHEDRON_SQUARED_TOLERANCE;
 	out.pointSet = 15;
 	out.point[0] = 0;
 	out.point[1] = 0;
@@ -8113,10 +8281,10 @@ function computeClosestPointOnTetrahedron(out, inA, inB, inC, inD, mustIncludeD,
 	let originOutADB;
 	let originOutBDC;
 	if (signD_x > 0 && signD_y > 0 && signD_z > 0 && signD_w > 0) {
-		originOutABC = signP_x >= -tolerance ? 1 : 0;
-		originOutACD = signP_y >= -tolerance ? 1 : 0;
-		originOutADB = signP_z >= -tolerance ? 1 : 0;
-		originOutBDC = signP_w >= -tolerance ? 1 : 0;
+		originOutABC = signP_x >= -1e-5 ? 1 : 0;
+		originOutACD = signP_y >= -1e-5 ? 1 : 0;
+		originOutADB = signP_z >= -1e-5 ? 1 : 0;
+		originOutBDC = signP_w >= -1e-5 ? 1 : 0;
 	} else if (signD_x < 0 && signD_y < 0 && signD_z < 0 && signD_w < 0) {
 		originOutABC = signP_x <= tolerance ? 1 : 0;
 		originOutACD = signP_y <= tolerance ? 1 : 0;
@@ -8193,6 +8361,7 @@ function createClosestPointToSimplexResult() {
 	return {
 		point: create$47(),
 		squaredDistance: 0,
+		previousSquaredDistance: Number.MAX_VALUE,
 		pointSet: 0,
 		closestPointFound: false
 	};
@@ -8278,7 +8447,7 @@ function updatePointSetYPQ(simplex, inSet) {
 }
 /**
 */
-function computeClosestPointToSimplex(result, prevSquaredDist, lastPointPartOfClosest, simplex) {
+function computeClosestPointToSimplex(result, lastPointPartOfClosest, simplex) {
 	const y = simplex.y;
 	switch (simplex.size) {
 		case 1: {
@@ -8323,12 +8492,12 @@ function computeClosestPointToSimplex(result, prevSquaredDist, lastPointPartOfCl
 			_simplexY3[0] = y[9];
 			_simplexY3[1] = y[10];
 			_simplexY3[2] = y[11];
-			computeClosestPointOnTetrahedron(_closestPoint, _simplexY0, _simplexY1, _simplexY2, _simplexY3, lastPointPartOfClosest, 1e-5);
+			computeClosestPointOnTetrahedron(_closestPoint, _simplexY0, _simplexY1, _simplexY2, _simplexY3, lastPointPartOfClosest);
 			break;
 		default: throw new Error("Invalid number of points in simplex");
 	}
 	const squaredDistance = _closestPoint.point[0] * _closestPoint.point[0] + _closestPoint.point[1] * _closestPoint.point[1] + _closestPoint.point[2] * _closestPoint.point[2];
-	if (squaredDistance < prevSquaredDist) {
+	if (squaredDistance < result.previousSquaredDistance) {
 		result.point[0] = _closestPoint.point[0];
 		result.point[1] = _closestPoint.point[1];
 		result.point[2] = _closestPoint.point[2];
@@ -8402,7 +8571,8 @@ function gjkCastRay(out, rayOrigin, rayDirection, tolerance, support, maxLambda 
 			_simplex.size++;
 		}
 		recomputeSimplexYFromP(_simplex, _x);
-		const found = computeClosestPointToSimplex(_closestPointToSimplex, v_len_sq, false, _simplex);
+		_closestPointToSimplex.previousSquaredDistance = v_len_sq;
+		const found = computeClosestPointToSimplex(_closestPointToSimplex, false, _simplex);
 		if (found) {
 			v_len_sq = _closestPointToSimplex.squaredDistance;
 			copy$9(_v, _closestPointToSimplex.point);
@@ -8529,7 +8699,8 @@ function gjkCastShape(out, transformAtoB, shapeASupport, shapeBSupport, displace
 			_simplex.size++;
 		}
 		recomputeSimplexYFromPQ(_simplex, _x);
-		const found = computeClosestPointToSimplex(_closestPointToSimplex, vLenSq, false, _simplex);
+		_closestPointToSimplex.previousSquaredDistance = vLenSq;
+		const found = computeClosestPointToSimplex(_closestPointToSimplex, false, _simplex);
 		if (found) {
 			vLenSq = _closestPointToSimplex.squaredDistance;
 			copy$9(_v, _closestPointToSimplex.point);
@@ -8657,6 +8828,15 @@ function createGjkClosestPoints() {
 *
 */
 function gjkClosestPoints(out, supportA, supportB, tolerance, direction, maxDistanceSquared) {
+	_gjkClosestPoints_limits[0] = tolerance;
+	_gjkClosestPoints_limits[1] = maxDistanceSquared;
+	findClosestPoints(out, supportA, supportB, direction);
+}
+/** tolerance and squared max distance of a closest points search */
+const _gjkClosestPoints_limits = [.5, .5];
+function findClosestPoints(out, supportA, supportB, direction) {
+	const tolerance = _gjkClosestPoints_limits[0];
+	const maxDistanceSquared = _gjkClosestPoints_limits[1];
 	const squaredTolerance = tolerance * tolerance;
 	_simplex.size = 0;
 	copy$9(_closestPointToSimplex.point, direction);
@@ -8688,7 +8868,8 @@ function gjkClosestPoints(out, supportA, supportB, tolerance, direction, maxDist
 		_simplex.q[off + 1] = _q[1];
 		_simplex.q[off + 2] = _q[2];
 		_simplex.size++;
-		computeClosestPointToSimplex(_closestPointToSimplex, previousSquaredDistance, true, _simplex);
+		_closestPointToSimplex.previousSquaredDistance = previousSquaredDistance;
+		computeClosestPointToSimplex(_closestPointToSimplex, true, _simplex);
 		if (!_closestPointToSimplex.closestPointFound) {
 			_simplex.size--;
 			break;
@@ -9825,9 +10006,9 @@ function createPoints(capacity) {
 function pushTriangleToQueue(state, tri) {
 	const queue = state.queue;
 	const triFloat = state.triFloat;
-	queue.push(tri);
+	let current = state.queueSize++;
+	queue[current] = tri;
 	state.triInt[tri * 11 + 9] |= 2;
-	let current = queue.length - 1;
 	while (current > 0) {
 		const currentElement = queue[current];
 		const parent = current - 1 >> 1;
@@ -9846,10 +10027,13 @@ function init$4() {
 		triangleHighWatermark: 0,
 		triangleFreeHead: -1,
 		queue: [],
+		queueSize: 0,
 		positions: [],
 		stack: new Array(EPA_MAX_EDGE_LENGTH * STACK_STRIDE).fill(0),
 		edges: new Array(EPA_MAX_EDGE_LENGTH * 3).fill(0),
-		edgesSize: 0
+		edgesSize: 0,
+		newTriangles: [],
+		closestDistSq: Number.MAX_VALUE
 	};
 }
 function linkTriangle(state, t1, edge1, t2, edge2) {
@@ -9972,7 +10156,7 @@ function createTriangle$1(state, idx1, idx2, idx3) {
 function initialize$2(state, idx1, idx2, idx3) {
 	state.triangleHighWatermark = 0;
 	state.triangleFreeHead = -1;
-	state.queue.length = 0;
+	state.queueSize = 0;
 	const t1 = createTriangle$1(state, idx1, idx2, idx3);
 	const t2 = createTriangle$1(state, idx1, idx3, idx2);
 	if (t1 === -1 || t2 === -1) throw new Error("Failed to create triangles");
@@ -9983,19 +10167,18 @@ function initialize$2(state, idx1, idx2, idx3) {
 	pushTriangleToQueue(state, t2);
 }
 function hasNextTriangle(state) {
-	return state.queue.length > 0;
+	return state.queueSize > 0;
 }
 function peekClosestTriangleInQueue(state) {
-	return state.queue.length === 0 ? -1 : state.queue[0];
+	return state.queueSize === 0 ? -1 : state.queue[0];
 }
 function popClosestTriangleFromQueue(state) {
 	const queue = state.queue;
-	if (queue.length === 0) return -1;
+	if (state.queueSize === 0) return -1;
 	const triFloat = state.triFloat;
-	const temp = queue[queue.length - 1];
-	queue[queue.length - 1] = queue[0];
-	queue[0] = temp;
-	const count = queue.length - 1;
+	const count = --state.queueSize;
+	const closest = queue[0];
+	queue[0] = queue[count];
 	let largest = 0;
 	while (true) {
 		let child = (largest << 1) + 1;
@@ -10009,14 +10192,14 @@ function popClosestTriangleFromQueue(state) {
 		queue[prevLargest] = queue[largest];
 		queue[largest] = tempElement;
 	}
-	return queue.pop();
+	return closest;
 }
 function findFacingTriangle(state, points, offset, outBestDistSq) {
 	let best = -1;
 	let bestDistSq = 0;
 	const triFloat = state.triFloat;
 	const triInt = state.triInt;
-	for (let i = 0; i < state.queue.length; i++) {
+	for (let i = 0; i < state.queueSize; i++) {
 		const t = state.queue[i];
 		if ((triInt[t * 11 + 9] & 1) !== 0) continue;
 		const fBase = t * 9;
@@ -10115,7 +10298,9 @@ function findEdge$1(state, facingTriangle, pointOffset) {
 	if (state.edgesSize !== 0 && edges[2] !== nextExpectedStartIdx) return false;
 	return state.edgesSize >= 3;
 }
-function addPoint$1(state, facingTriangle, idx, closestDistSq, outTriangles) {
+function addPoint$1(state, facingTriangle, idx) {
+	const closestDistSq = state.closestDistSq;
+	const newTriangles = state.newTriangles;
 	const triFloat = state.triFloat;
 	const triInt = state.triInt;
 	state.edgesSize = 0;
@@ -10128,14 +10313,14 @@ function addPoint$1(state, facingTriangle, idx, closestDistSq, outTriangles) {
 		const startIndexNext = edges[iNext * 3 + 2];
 		const nt = createTriangle$1(state, startIndex, startIndexNext, idx);
 		if (nt === -1) return false;
-		outTriangles.push(nt);
+		newTriangles[i] = nt;
 		const closestLengthSq = triFloat[nt * 9 + 6];
 		if ((triInt[nt * 11 + 9] & 8) !== 0 && closestLengthSq < closestDistSq || closestLengthSq < 0) pushTriangleToQueue(state, nt);
 	}
 	for (let i = 0; i < numEdges; i++) {
 		const iNext = i + 1 < numEdges ? i + 1 : 0;
-		const t1 = outTriangles[i];
-		const t2 = outTriangles[iNext];
+		const t1 = newTriangles[i];
+		const t2 = newTriangles[iNext];
 		const eBase = i * 3;
 		linkTriangle(state, t1, 0, edges[eBase + 0], edges[eBase + 1]);
 		linkTriangle(state, t1, 1, t2, 2);
@@ -10156,8 +10341,33 @@ const createPenetrationDepth = () => ({
 	pointA: create$47(),
 	pointB: create$47()
 });
+/** the numbers of a gjk step: convex radius of a, convex radius of b, tolerance */
+const _gjk_step = [
+	.5,
+	.5,
+	.5
+];
 const _gjk_closestPoints = /* @__PURE__ */ createGjkClosestPoints();
 function penetrationDepthStepGJK(outPenetrationDepth, outSimplex, supportA, supportB, convexRadiusA, convexRadiusB, direction, tolerance) {
+	_gjk_step[0] = convexRadiusA;
+	_gjk_step[1] = convexRadiusB;
+	_gjk_step[2] = tolerance;
+	stepGJK(outPenetrationDepth, outSimplex, supportA, supportB, direction);
+}
+/**
+* {@link penetrationDepthStepGJK} for a pair of shapes being collided: a's convex radius is grown by the max separation
+* distance. takes no numbers, so callers too large to have it inlined don't allocate for it
+*/
+function stepSupportsGJK(outPenetrationDepth, outSimplex, supportA, supportB, direction, settings) {
+	_gjk_step[0] = supportA.convexRadius + settings.maxSeparationDistance;
+	_gjk_step[1] = supportB.convexRadius;
+	_gjk_step[2] = settings.collisionTolerance;
+	stepGJK(outPenetrationDepth, outSimplex, supportA, supportB, direction);
+}
+function stepGJK(outPenetrationDepth, outSimplex, supportA, supportB, direction) {
+	const convexRadiusA = _gjk_step[0];
+	const convexRadiusB = _gjk_step[1];
+	const tolerance = _gjk_step[2];
 	const combinedRadius = convexRadiusA + convexRadiusB;
 	const combinedRadiusSquared = combinedRadius * combinedRadius;
 	gjkClosestPoints(_gjk_closestPoints, supportA, supportB, tolerance, direction, combinedRadiusSquared);
@@ -10186,8 +10396,14 @@ function penetrationDepthStepGJK(outPenetrationDepth, outSimplex, supportA, supp
 	copySimplex(outSimplex, _gjk_closestPoints.simplex);
 	if (_gjk_closestPoints.squaredDistance > 0) {
 		const vLength = Math.sqrt(_gjk_closestPoints.squaredDistance);
-		scaleAndAdd(outPenetrationDepth.pointA, outPenetrationDepth.pointA, outPenetrationDepth.penetrationAxis, convexRadiusA / vLength);
-		scaleAndAdd(outPenetrationDepth.pointB, outPenetrationDepth.pointB, outPenetrationDepth.penetrationAxis, -(convexRadiusB / vLength));
+		const offsetA = convexRadiusA / vLength;
+		outPenetrationDepth.pointA[0] += outPenetrationDepth.penetrationAxis[0] * offsetA;
+		outPenetrationDepth.pointA[1] += outPenetrationDepth.penetrationAxis[1] * offsetA;
+		outPenetrationDepth.pointA[2] += outPenetrationDepth.penetrationAxis[2] * offsetA;
+		const offsetB = -(convexRadiusB / vLength);
+		outPenetrationDepth.pointB[0] += outPenetrationDepth.penetrationAxis[0] * offsetB;
+		outPenetrationDepth.pointB[1] += outPenetrationDepth.penetrationAxis[1] * offsetB;
+		outPenetrationDepth.pointB[2] += outPenetrationDepth.penetrationAxis[2] * offsetB;
 		outPenetrationDepth.status = 1;
 		return;
 	}
@@ -10257,7 +10473,6 @@ const _epa_hullState = /* @__PURE__ */ (() => {
 	state.positions = _epa_supportPoints.y.values;
 	return state;
 })();
-const _epa_newTriangles = [];
 const _epa_bestDistSq = { value: -1 };
 const COS_120_DEG = /* @__PURE__ */ Math.cos(degreesToRadians(120));
 const SIN_120_DEG = /* @__PURE__ */ Math.sin(degreesToRadians(120));
@@ -10269,6 +10484,18 @@ const ONE_MINUS_COS_120_DEG = 1 - COS_120_DEG;
 * in the EPA fallback path. This matches Jolt's EPAPenetrationDepth.h pattern.
 */
 function penetrationDepthStepEPA(out, supportAIncludingRadius, supportBIncludingRadius, tolerance, simplex) {
+	_epa_tolerance[0] = tolerance;
+	return stepEPA(out, supportAIncludingRadius, supportBIncludingRadius, simplex);
+}
+/** the tolerance of an epa step, a list of one number for the reason in penetrationDepthStepGJK */
+const _epa_tolerance = [.5];
+/** {@link penetrationDepthStepEPA} with the tolerance of the collide settings, see stepSupportsGJK */
+function stepSupportsEPA(out, supportAIncludingRadius, supportBIncludingRadius, simplex, settings) {
+	_epa_tolerance[0] = settings.penetrationTolerance;
+	return stepEPA(out, supportAIncludingRadius, supportBIncludingRadius, simplex);
+}
+function stepEPA(out, supportAIncludingRadius, supportBIncludingRadius, simplex) {
+	const tolerance = _epa_tolerance[0];
 	const supportPoints = _epa_supportPoints;
 	clearEpaSupportPoints(supportPoints);
 	for (let i = 0; i < simplex.size; i++) {
@@ -10352,15 +10579,14 @@ function penetrationDepthStepEPA(out, supportAIncludingRadius, supportBIncluding
 	const hullState = _epa_hullState;
 	const triFloat = hullState.triFloat;
 	const triInt = hullState.triInt;
+	hullState.closestDistSq = Number.MAX_VALUE;
 	initialize$2(hullState, 0, 1, 2);
 	for (let i = 3; i < supportPoints.y.size; i++) {
 		const distSq = _epa_bestDistSq;
 		distSq.value = -1;
 		const t = findFacingTriangle(hullState, supportPoints.y.values, i * 3, distSq);
 		if (t !== -1) {
-			const newTriangles = _epa_newTriangles;
-			newTriangles.length = 0;
-			if (!addPoint$1(hullState, t, i, Number.MAX_VALUE, newTriangles)) {
+			if (!addPoint$1(hullState, t, i)) {
 				out.status = 0;
 				return false;
 			}
@@ -10388,8 +10614,7 @@ function penetrationDepthStepEPA(out, supportAIncludingRadius, supportBIncluding
 		_epa_triangleNormal[1] = triFloat[fBase + 0 + 1];
 		_epa_triangleNormal[2] = triFloat[fBase + 0 + 2];
 		const newIndex = addEpaSupportPoint(supportPoints, supportAIncludingRadius, supportBIncludingRadius, _epa_triangleNormal);
-		_epa_newTriangles.length = 0;
-		if (!triangleIsFacing(hullState, triangle, supportPoints.y.values, newIndex * 3) || !addPoint$1(hullState, triangle, newIndex, Number.MAX_VALUE, _epa_newTriangles)) {
+		if (!triangleIsFacing(hullState, triangle, supportPoints.y.values, newIndex * 3) || !addPoint$1(hullState, triangle, newIndex)) {
 			out.status = 0;
 			return false;
 		}
@@ -10439,12 +10664,11 @@ function penetrationDepthStepEPA(out, supportAIncludingRadius, supportBIncluding
 		if (distSq - closestLengthSq < closestLengthSq * tolerance) break;
 		closestDistSq = Math.min(closestDistSq, distSq);
 		if (!triangleIsFacing(hullState, triangle, yValues, wOff)) break;
-		const newTriangles = _epa_newTriangles;
-		newTriangles.length = 0;
-		if (!addPoint$1(hullState, triangle, newIndex, closestDistSq, newTriangles)) break;
+		hullState.closestDistSq = closestDistSq;
+		if (!addPoint$1(hullState, triangle, newIndex)) break;
 		let hasDefect = false;
-		for (let i = 0; i < newTriangles.length; i++) {
-			const ntBase = newTriangles[i] * 9;
+		for (let i = 0; i < hullState.edgesSize; i++) {
+			const ntBase = hullState.newTriangles[i] * 9;
 			if (triFloat[ntBase + 0] * triFloat[ntBase + 3] + triFloat[ntBase + 0 + 1] * triFloat[ntBase + 3 + 1] + triFloat[ntBase + 0 + 2] * triFloat[ntBase + 3 + 2] < 0) {
 				hasDefect = true;
 				break;
@@ -10909,7 +11133,9 @@ var bvh_exports = /* @__PURE__ */ __exportAll({
 	nodeGetBounds: () => nodeGetBounds,
 	nodeGetCenter: () => nodeGetCenter,
 	nodeIntersectsBox: () => nodeIntersectsBox,
+	nodeIntersectsBox3: () => nodeIntersectsBox3,
 	nodeIntersectsRay: () => nodeIntersectsRay,
+	nodeIsCloser: () => nodeIsCloser,
 	nodeIsLeaf: () => nodeIsLeaf,
 	nodeLeft: () => nodeLeft,
 	nodeRight: () => nodeRight,
@@ -10945,6 +11171,16 @@ function nodeGetCenter(out, buffer, offset) {
 	out[0] = (buffer[offset + 0] + buffer[offset + 3]) * .5;
 	out[1] = (buffer[offset + 1] + buffer[offset + 4]) * .5;
 	out[2] = (buffer[offset + 2] + buffer[offset + 5]) * .5;
+}
+/** whether node a's center is at most as far from a point as node b's center */
+function nodeIsCloser(buffer, offsetA, offsetB, point) {
+	const ax = (buffer[offsetA + 0] + buffer[offsetA + 3]) * .5 - point[0];
+	const ay = (buffer[offsetA + 1] + buffer[offsetA + 4]) * .5 - point[1];
+	const az = (buffer[offsetA + 2] + buffer[offsetA + 5]) * .5 - point[2];
+	const bx = (buffer[offsetB + 0] + buffer[offsetB + 3]) * .5 - point[0];
+	const by = (buffer[offsetB + 1] + buffer[offsetB + 4]) * .5 - point[1];
+	const bz = (buffer[offsetB + 2] + buffer[offsetB + 5]) * .5 - point[2];
+	return ax * ax + ay * ay + az * az <= bx * bx + by * by + bz * bz;
 }
 /** test ray-AABB intersection using node bounds directly */
 function nodeIntersectsRay(buffer, offset, originX, originY, originZ, dirX, dirY, dirZ, near, far) {
@@ -10986,6 +11222,13 @@ function nodeIntersectsRay(buffer, offset, originX, originY, originZ, dirX, dirY
 	if (tzmin > tmin || Number.isNaN(tmin)) tmin = tzmin;
 	if (tzmax < tmax || Number.isNaN(tmax)) tmax = tzmax;
 	return tmin <= far && tmax >= near;
+}
+/**
+* test AABB-AABB intersection using node bounds directly, with the box as a whole.
+* for functions too large to have this inlined, where every bound passed as a number would be a heap allocation
+*/
+function nodeIntersectsBox3(buffer, offset, box) {
+	return buffer[offset + 0] <= box[3] && buffer[offset + 3] >= box[0] && buffer[offset + 1] <= box[4] && buffer[offset + 4] >= box[1] && buffer[offset + 2] <= box[5] && buffer[offset + 5] >= box[2];
 }
 /** test AABB-AABB intersection using node bounds directly */
 function nodeIntersectsBox(buffer, offset, boxMinX, boxMinY, boxMinZ, boxMaxX, boxMaxY, boxMaxZ) {
@@ -12171,7 +12414,10 @@ function collidePointVsTriangleMesh(collector, _settings, pointX, pointY, pointZ
 * bring a box from the mesh's scaled local space into the unscaled space its bvh is built in.
 * a negative scale component swaps that axis' min and max, so they are re-ordered.
 */
-function divideBoxByScale$2(box, scaleX, scaleY, scaleZ) {
+function divideBoxByScale$2(box, scale) {
+	const scaleX = scale[0];
+	const scaleY = scale[1];
+	const scaleZ = scale[2];
 	if (scaleX === 1 && scaleY === 1 && scaleZ === 1) return;
 	const x0 = box[0] / scaleX;
 	const x1 = box[3] / scaleX;
@@ -12185,6 +12431,10 @@ function divideBoxByScale$2(box, scaleX, scaleY, scaleZ) {
 	const z1 = box[5] / scaleZ;
 	box[2] = z0 < z1 ? z0 : z1;
 	box[5] = z0 < z1 ? z1 : z0;
+}
+/** whether two vectors point into the same half space */
+function isSameDirection(a, b) {
+	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0;
 }
 /** transform a point by an affine matrix (rotation, scale, translation): no projective divide */
 function transformPointAffine(out, m, p) {
@@ -12256,7 +12506,7 @@ function castConvexVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _sub
 	multiply3x3Vec(_castConvexVsTriangleMesh_displacementInB, _castConvexVsTriangleMesh_invBtoWorld, _castConvexVsTriangleMesh_displacementA);
 	scale(_castConvexVsTriangleMesh_sweptAABB, shapeA.aabb, _castConvexVsTriangleMesh_scaleA);
 	transformMat4(_castConvexVsTriangleMesh_sweptAABB, _castConvexVsTriangleMesh_sweptAABB, castTransform);
-	divideBoxByScale$2(_castConvexVsTriangleMesh_sweptAABB, scaleBX, scaleBY, scaleBZ);
+	divideBoxByScale$2(_castConvexVsTriangleMesh_sweptAABB, _castConvexVsTriangleMesh_scaleB);
 	set$7(_castConvexVsTriangleMesh_walkDisplacement, _castConvexVsTriangleMesh_displacementInB[0] / scaleBX, _castConvexVsTriangleMesh_displacementInB[1] / scaleBY, _castConvexVsTriangleMesh_displacementInB[2] / scaleBZ);
 	const supportMode = settings.useShrunkenShapeAndConvexRadius ? 1 : 2;
 	const supportA = _castConvexVsTriangleMesh_supportA;
@@ -12457,19 +12707,20 @@ const _collideConvexVsTriangleMesh_positionDifference = /* @__PURE__ */ create$4
 const _collideConvexVsTriangleMesh_triangleSupport = /* @__PURE__ */ createSupport();
 const _collideConvexVsTriangleMesh_stackNodes = [];
 const _collideConvexVsTriangleMesh_queryCenter = /* @__PURE__ */ create$47();
-const _collideConvexVsTriangleMesh_nodeCenter = /* @__PURE__ */ create$47();
 const _collideConvexVsTriangleMesh_triangleAABB = /* @__PURE__ */ create$38();
-function collideConvexVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+/** a function of its own as the triangle loop is too large to have anything inlined, where the sub shape id would be a heap allocation */
+function setConvexVsTriangleFaceA(shapeA, faceDirection) {
+	getShapeSupportingFace(_collideConvexVsTriangleMesh_collideShapeHit.faceA, shapeA, _collideConvexVsTriangleMesh_collideShapeHit.subShapeIdA, faceDirection, _collideConvexVsTriangleMesh_mat4_AtoWorld, _collideConvexVsTriangleMesh_scaleA);
+}
+function collideConvexVsTriangleMeshPlaced(collector, settings, shapeA, shapeB, placements) {
+	const subShapeIdA = placements[0];
+	const subShapeIdB = placements[12], subShapeIdBitsB = placements[13];
 	const meshShape = shapeB;
 	const buffer = meshShape.bvh.buffer;
 	const meshData = meshShape.data;
 	if (buffer.length === 0) return;
-	set$7(_collideConvexVsTriangleMesh_posA, posAX, posAY, posAZ);
-	set$4(_collideConvexVsTriangleMesh_quatA, quatAX, quatAY, quatAZ, quatAW);
-	set$7(_collideConvexVsTriangleMesh_scaleA, scaleAX, scaleAY, scaleAZ);
-	set$7(_collideConvexVsTriangleMesh_posB, posBX, posBY, posBZ);
-	set$4(_collideConvexVsTriangleMesh_quatB, quatBX, quatBY, quatBZ, quatBW);
-	set$7(_collideConvexVsTriangleMesh_scaleB, scaleBX, scaleBY, scaleBZ);
+	readPlacement(_collideConvexVsTriangleMesh_posA, _collideConvexVsTriangleMesh_quatA, _collideConvexVsTriangleMesh_scaleA, placements, 0);
+	readPlacement(_collideConvexVsTriangleMesh_posB, _collideConvexVsTriangleMesh_quatB, _collideConvexVsTriangleMesh_scaleB, placements, 12);
 	conjugate(_collideConvexVsTriangleMesh_inverseQuatA, _collideConvexVsTriangleMesh_quatA);
 	multiply$1(_collideConvexVsTriangleMesh_transform2To1Quat, _collideConvexVsTriangleMesh_inverseQuatA, _collideConvexVsTriangleMesh_quatB);
 	subtract$1(_collideConvexVsTriangleMesh_vectorAB, _collideConvexVsTriangleMesh_posB, _collideConvexVsTriangleMesh_posA);
@@ -12478,13 +12729,17 @@ function collideConvexVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _
 	multiply$1(_collideConvexVsTriangleMesh_quatAInB, _collideConvexVsTriangleMesh_inverseQuatB, _collideConvexVsTriangleMesh_quatA);
 	subtract$1(_collideConvexVsTriangleMesh_positionDifference, _collideConvexVsTriangleMesh_posA, _collideConvexVsTriangleMesh_posB);
 	transformQuat(_collideConvexVsTriangleMesh_posAInB, _collideConvexVsTriangleMesh_positionDifference, _collideConvexVsTriangleMesh_inverseQuatB);
+	const aabbShapeExpand = _collideConvexVsTriangleMesh_aabbShapeExpand;
+	aabbShapeExpand[0] = settings.maxSeparationDistance;
+	aabbShapeExpand[1] = settings.maxSeparationDistance;
+	aabbShapeExpand[2] = settings.maxSeparationDistance;
 	const boundsOf1 = copy$3(_collideConvexVsTriangleMesh_boundsOf1, shapeA.aabb);
 	scale(boundsOf1, boundsOf1, _collideConvexVsTriangleMesh_scaleA);
-	expandByExtents(boundsOf1, boundsOf1, setScalar(_collideConvexVsTriangleMesh_aabbShapeExpand, settings.maxSeparationDistance));
+	expandByExtents(boundsOf1, boundsOf1, aabbShapeExpand);
 	const aabbMatrix = fromRotationTranslationScale(_collideConvexVsTriangleMesh_aabbTransform, _collideConvexVsTriangleMesh_quatAInB, _collideConvexVsTriangleMesh_posAInB, _collideConvexVsTriangleMesh_scaleA);
 	transformMat4(_collideConvexVsTriangleMesh_boundsOf1InSpaceOf2, shapeA.aabb, aabbMatrix);
-	expandByExtents(_collideConvexVsTriangleMesh_boundsOf1InSpaceOf2, _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2, setScalar(_collideConvexVsTriangleMesh_aabbShapeExpand, settings.maxSeparationDistance));
-	divideBoxByScale$2(_collideConvexVsTriangleMesh_boundsOf1InSpaceOf2, scaleBX, scaleBY, scaleBZ);
+	expandByExtents(_collideConvexVsTriangleMesh_boundsOf1InSpaceOf2, _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2, aabbShapeExpand);
+	divideBoxByScale$2(_collideConvexVsTriangleMesh_boundsOf1InSpaceOf2, _collideConvexVsTriangleMesh_scaleB);
 	const mat4_AtoWorld = fromRotationTranslation(_collideConvexVsTriangleMesh_mat4_AtoWorld, _collideConvexVsTriangleMesh_quatA, _collideConvexVsTriangleMesh_posA);
 	const mat4_BtoA = fromRotationTranslationScale(_collideConvexVsTriangleMesh_mat4_BtoA, _collideConvexVsTriangleMesh_transform2To1Quat, _collideConvexVsTriangleMesh_transform2To1Pos, _collideConvexVsTriangleMesh_scaleB);
 	const scaleSign = isScaleInsideOut$1(_collideConvexVsTriangleMesh_scaleB) ? -1 : 1;
@@ -12497,7 +12752,7 @@ function collideConvexVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _
 	_collideConvexVsTriangleMesh_stackNodes[stackSize++] = 0;
 	while (stackSize > 0) {
 		const nodeOffset = _collideConvexVsTriangleMesh_stackNodes[--stackSize];
-		if (!nodeIntersectsBox(buffer, nodeOffset, _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[0], _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[1], _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[2], _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[3], _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[4], _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[5])) continue;
+		if (!nodeIntersectsBox3(buffer, nodeOffset, _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2)) continue;
 		if (nodeIsLeaf(buffer, nodeOffset)) {
 			const triStart = nodeTriStart(buffer, nodeOffset);
 			const triCount = nodeTriCount(buffer, nodeOffset);
@@ -12513,18 +12768,18 @@ function collideConvexVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _
 				sub(_collideConvexVsTriangleMesh_edgeA, _collideConvexVsTriangleMesh_triangleB_inA, _collideConvexVsTriangleMesh_triangleA_inA);
 				sub(_collideConvexVsTriangleMesh_edgeB, _collideConvexVsTriangleMesh_triangleC_inA, _collideConvexVsTriangleMesh_triangleA_inA);
 				const normal = scale$4(_collideConvexVsTriangleMesh_triangleNormal, cross(_collideConvexVsTriangleMesh_triangleNormal, _collideConvexVsTriangleMesh_edgeA, _collideConvexVsTriangleMesh_edgeB), scaleSign);
-				const backFacing = dot$2(normal, _collideConvexVsTriangleMesh_triangleA_inA) > 0;
+				const backFacing = isSameDirection(normal, _collideConvexVsTriangleMesh_triangleA_inA);
 				if (!settings.collideWithBackfaces && backFacing) continue;
 				setTriangleSupport(_collideConvexVsTriangleMesh_triangleSupport, _collideConvexVsTriangleMesh_triangleA_inA, _collideConvexVsTriangleMesh_triangleB_inA, _collideConvexVsTriangleMesh_triangleC_inA);
 				const penetrationAxis = negate(_collideConvexVsTriangleMesh_penetrationAxis, normal);
-				if (squaredLength(penetrationAxis) < 1e-10) set$7(penetrationAxis, 1, 0, 0);
+				if (penetrationAxis[0] * penetrationAxis[0] + penetrationAxis[1] * penetrationAxis[1] + penetrationAxis[2] * penetrationAxis[2] < 1e-10) set$7(penetrationAxis, 1, 0, 0);
 				else normalize$2(penetrationAxis, penetrationAxis);
 				if (!supportAFilled) {
 					setShapeSupport(supportA, shapeA, 1, _collideConvexVsTriangleMesh_scaleA);
 					supportAFilled = true;
 				}
 				let maxSeparationDistance = settings.maxSeparationDistance;
-				penetrationDepthStepGJK(_collideConvexVsTriangleMesh_penetrationDepth, _collideConvexVsTriangleMesh_simplex, supportA, _collideConvexVsTriangleMesh_triangleSupport, supportA.convexRadius + maxSeparationDistance, 0, penetrationAxis, settings.collisionTolerance);
+				stepSupportsGJK(_collideConvexVsTriangleMesh_penetrationDepth, _collideConvexVsTriangleMesh_simplex, supportA, _collideConvexVsTriangleMesh_triangleSupport, penetrationAxis, settings);
 				if (_collideConvexVsTriangleMesh_penetrationDepth.status === 0) continue;
 				if (_collideConvexVsTriangleMesh_penetrationDepth.status === 2) {
 					maxSeparationDistance = Math.min(maxSeparationDistance, 1);
@@ -12533,14 +12788,22 @@ function collideConvexVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _
 						supportAWithRadiusFilled = true;
 					}
 					supportAWithRadius.addRadius = maxSeparationDistance;
-					if (!penetrationDepthStepEPA(_collideConvexVsTriangleMesh_penetrationDepth, supportAWithRadius, _collideConvexVsTriangleMesh_triangleSupport, settings.penetrationTolerance, _collideConvexVsTriangleMesh_simplex)) continue;
+					if (!stepSupportsEPA(_collideConvexVsTriangleMesh_penetrationDepth, supportAWithRadius, _collideConvexVsTriangleMesh_triangleSupport, _collideConvexVsTriangleMesh_simplex, settings)) continue;
 				}
-				const penetration = distance(_collideConvexVsTriangleMesh_penetrationDepth.pointA, _collideConvexVsTriangleMesh_penetrationDepth.pointB) - maxSeparationDistance;
+				const pointA = _collideConvexVsTriangleMesh_penetrationDepth.pointA;
+				const pointB = _collideConvexVsTriangleMesh_penetrationDepth.pointB;
+				const dx = pointB[0] - pointA[0];
+				const dy = pointB[1] - pointA[1];
+				const dz = pointB[2] - pointA[2];
+				const penetration = Math.sqrt(dx * dx + dy * dy + dz * dz) - maxSeparationDistance;
 				if (-penetration >= collector.earlyOutFraction) continue;
-				const penetrationAxisLen = length(_collideConvexVsTriangleMesh_penetrationDepth.penetrationAxis);
-				if (penetrationAxisLen > 0) {
-					const correction = maxSeparationDistance / penetrationAxisLen;
-					scaleAndAdd(_collideConvexVsTriangleMesh_penetrationDepth.pointA, _collideConvexVsTriangleMesh_penetrationDepth.pointA, _collideConvexVsTriangleMesh_penetrationDepth.penetrationAxis, -correction);
+				const hitAxis = _collideConvexVsTriangleMesh_penetrationDepth.penetrationAxis;
+				const hitAxisLen = Math.sqrt(hitAxis[0] * hitAxis[0] + hitAxis[1] * hitAxis[1] + hitAxis[2] * hitAxis[2]);
+				if (hitAxisLen > 0) {
+					const correction = maxSeparationDistance / hitAxisLen;
+					pointA[0] += hitAxis[0] * -correction;
+					pointA[1] += hitAxis[1] * -correction;
+					pointA[2] += hitAxis[2] * -correction;
 				}
 				const triangleActiveEdges = getActiveEdges(meshData, triangleIndex);
 				if (settings.collideOnlyWithActiveEdges && triangleActiveEdges !== 7) {
@@ -12563,8 +12826,7 @@ function collideConvexVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _
 				_collideConvexVsTriangleMesh_collideShapeHit.subShapeIdB = _collideConvexVsTriangleMesh_subShapeIdBuilder.value;
 				_collideConvexVsTriangleMesh_collideShapeHit.bodyIdB = collector.bodyIdB;
 				if (settings.collectFaces) {
-					const faceDirectionA = negate(_collideConvexVsTriangleMesh_temp_faceDirA, _collideConvexVsTriangleMesh_penetrationDepth.penetrationAxis);
-					getShapeSupportingFace(_collideConvexVsTriangleMesh_collideShapeHit.faceA, shapeA, subShapeIdA, faceDirectionA, _collideConvexVsTriangleMesh_mat4_AtoWorld, _collideConvexVsTriangleMesh_scaleA);
+					setConvexVsTriangleFaceA(shapeA, negate(_collideConvexVsTriangleMesh_temp_faceDirA, _collideConvexVsTriangleMesh_penetrationDepth.penetrationAxis));
 					const faceFirst = _collideConvexVsTriangleMesh_triangleA_inA;
 					const faceSecond = scaleSign < 0 ? _collideConvexVsTriangleMesh_triangleC_inA : _collideConvexVsTriangleMesh_triangleB_inA;
 					const faceThird = scaleSign < 0 ? _collideConvexVsTriangleMesh_triangleB_inA : _collideConvexVsTriangleMesh_triangleC_inA;
@@ -12585,10 +12847,7 @@ function collideConvexVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _
 		} else {
 			const leftOffset = nodeLeft(nodeOffset);
 			const rightOffset = nodeRight(buffer, nodeOffset);
-			nodeGetCenter(_collideConvexVsTriangleMesh_nodeCenter, buffer, leftOffset);
-			const leftDist = squaredDistance(_collideConvexVsTriangleMesh_queryCenter, _collideConvexVsTriangleMesh_nodeCenter);
-			nodeGetCenter(_collideConvexVsTriangleMesh_nodeCenter, buffer, rightOffset);
-			if (leftDist <= squaredDistance(_collideConvexVsTriangleMesh_queryCenter, _collideConvexVsTriangleMesh_nodeCenter)) {
+			if (nodeIsCloser(buffer, leftOffset, rightOffset, _collideConvexVsTriangleMesh_queryCenter)) {
 				_collideConvexVsTriangleMesh_stackNodes[stackSize++] = rightOffset;
 				_collideConvexVsTriangleMesh_stackNodes[stackSize++] = leftOffset;
 			} else {
@@ -12598,6 +12857,7 @@ function collideConvexVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _
 		}
 	}
 }
+const collideConvexVsTriangleMesh = /* @__PURE__ */ placedCollideFn(collideConvexVsTriangleMeshPlaced);
 const collideTriangleMeshVsConvex = /* @__PURE__ */ reversedCollideShapeVsShape(collideConvexVsTriangleMesh);
 const _collideSphereVsTriangleMesh_sphereCenterInMesh = /* @__PURE__ */ create$47();
 const _collideSphereVsTriangleMesh_posB = /* @__PURE__ */ create$47();
@@ -12624,7 +12884,14 @@ const _collideSphereVsTriangleMesh_point1 = /* @__PURE__ */ create$47();
 const _collideSphereVsTriangleMesh_newPenetrationAxis = /* @__PURE__ */ create$47();
 const _collideSphereVsTriangleMesh_hit = /* @__PURE__ */ createCollideShapeHit();
 const _collideSphereVsTriangleMesh_subShapeIdBuilder = /* @__PURE__ */ builder();
-function collideSphereVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _subShapeIdBitsA, posAX, posAY, posAZ, _quatAX, _quatAY, _quatAZ, _quatAW, scaleAX, _scaleAY, _scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+function collideSphereVsTriangleMeshPlaced(collector, settings, shapeA, shapeB, placements) {
+	const subShapeIdA = placements[0];
+	const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+	const scaleAX = placements[9];
+	const subShapeIdB = placements[12], subShapeIdBitsB = placements[13];
+	const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+	const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+	const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
 	const sphereShape = shapeA;
 	const meshShape = shapeB;
 	const buffer = meshShape.bvh.buffer;
@@ -12801,6 +13068,7 @@ function collideSphereVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _
 		}
 	}
 }
+const collideSphereVsTriangleMesh = /* @__PURE__ */ placedCollideFn(collideSphereVsTriangleMeshPlaced);
 const collideTriangleMeshVsSphere = /* @__PURE__ */ reversedCollideShapeVsShape(collideSphereVsTriangleMesh);
 const _castSphereVsTriangleMesh_start = /* @__PURE__ */ create$47();
 const _castSphereVsTriangleMesh_direction = /* @__PURE__ */ create$47();
@@ -13310,6 +13578,17 @@ var InternalEdgeRemovingCollector = class {
 		this.voidFeatures(hit);
 	}
 };
+const _internalEdgeRemovingCollector = /* @__PURE__ */ new InternalEdgeRemovingCollector();
+const _internalEdgeRemoval_modifiedSettings = /* @__PURE__ */ createDefaultCollideShapeSettings();
+/** collideShapeVsShapeWithInternalEdgeRemoval for placed shapes */
+function collidePlacedWithInternalEdgeRemoval(collector, settings, shapeA, shapeB, placements) {
+	copyCollideShapeSettings(_internalEdgeRemoval_modifiedSettings, settings);
+	_internalEdgeRemoval_modifiedSettings.collideOnlyWithActiveEdges = false;
+	_internalEdgeRemoval_modifiedSettings.collectFaces = true;
+	_internalEdgeRemovingCollector.set(collector, settings.internalEdgeRemovalVertexToleranceSq);
+	collidePlaced(_internalEdgeRemovingCollector, _internalEdgeRemoval_modifiedSettings, shapeA, shapeB, placements);
+	_internalEdgeRemovingCollector.flush();
+}
 //#endregion
 //#region src/collision/narrowphase.ts
 /** casts a ray against a body where it stands. set collector.bodyIdB first. */
@@ -13333,8 +13612,6 @@ function castShapeVsShape(collector, settings, shapeA, subShapeIdA, subShapeIdBi
 	if (!fn) return;
 	fn(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, dispAX, dispAY, dispAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ);
 }
-const _internalEdgeRemovingCollector = /* @__PURE__ */ new InternalEdgeRemovingCollector();
-const _internalEdgeRemoval_modifiedSettings = /* @__PURE__ */ createDefaultCollideShapeSettings();
 /**
 * Collide two shapes using the registered collision dispatch handlers.
 * If no handler is registered for the shape pair, treats as no-op (no collision).
@@ -13356,14 +13633,7 @@ function collideShapeVsShape(collector, settings, shapeA, subShapeIdA, subShapeI
 * use this for objects that need smooth sliding across multi-primitive surfaces
 * (e.g., character controllers, rolling objects on triangle meshes).
 */
-function collideShapeVsShapeWithInternalEdgeRemoval(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
-	copyCollideShapeSettings(_internalEdgeRemoval_modifiedSettings, settings);
-	_internalEdgeRemoval_modifiedSettings.collideOnlyWithActiveEdges = false;
-	_internalEdgeRemoval_modifiedSettings.collectFaces = true;
-	_internalEdgeRemovingCollector.set(collector, settings.internalEdgeRemovalVertexToleranceSq);
-	collideShapeVsShape(_internalEdgeRemovingCollector, _internalEdgeRemoval_modifiedSettings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ);
-	_internalEdgeRemovingCollector.flush();
-}
+const collideShapeVsShapeWithInternalEdgeRemoval = /* @__PURE__ */ placedCollideFn(collidePlacedWithInternalEdgeRemoval);
 function collidePointVsShape(collector, settings, pointX, pointY, pointZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
 	const def = shapeDefs[shapeB.type];
 	if (!def) throw new Error(`collidePointVsShape: Unsupported shape type ${shapeB.type}`);
@@ -16037,9 +16307,12 @@ function resetAxisConstraintPart(part) {
 }
 const _acp_scaledInvInertiaA = /* @__PURE__ */ create$41();
 const _acp_scaledInvInertiaB = /* @__PURE__ */ create$41();
-/** calculate inverse effective mass (cached jacobian terms) */
-function calculateInverseEffectiveMass$1(part, bodyA, bodyB, invMassA, invMassB, invInertiaA, invInertiaB, r1PlusU, r2, axis) {
-	let invEffectiveMass = 0;
+/** (r × axis) · (I^-1 × (r × axis)) of body A and of body B, 0 for a body that is not dynamic */
+const _acp_angularTerms = [0, 0];
+/** calculate the cached jacobian terms, and each body's share of the inverse effective mass into _acp_angularTerms */
+function calculateAngularTerms(part, bodyA, bodyB, invInertiaA, invInertiaB, r1PlusU, r2, axis) {
+	_acp_angularTerms[0] = 0;
+	_acp_angularTerms[1] = 0;
 	if (bodyA.motionType !== 0) {
 		const r1x = r1PlusU[0];
 		const r1y = r1PlusU[1];
@@ -16058,7 +16331,7 @@ function calculateInverseEffectiveMass$1(part, bodyA, bodyB, invMassA, invMassB,
 		part.invI1_r1PlusUxAxis[0] = invInertiaA[0] * cx + invInertiaA[4] * cy + invInertiaA[8] * cz;
 		part.invI1_r1PlusUxAxis[1] = invInertiaA[1] * cx + invInertiaA[5] * cy + invInertiaA[9] * cz;
 		part.invI1_r1PlusUxAxis[2] = invInertiaA[2] * cx + invInertiaA[6] * cy + invInertiaA[10] * cz;
-		invEffectiveMass += invMassA + (part.invI1_r1PlusUxAxis[0] * cx + part.invI1_r1PlusUxAxis[1] * cy + part.invI1_r1PlusUxAxis[2] * cz);
+		_acp_angularTerms[0] = part.invI1_r1PlusUxAxis[0] * cx + part.invI1_r1PlusUxAxis[1] * cy + part.invI1_r1PlusUxAxis[2] * cz;
 	}
 	if (bodyB.motionType !== 0) {
 		const r2x = r2[0];
@@ -16078,8 +16351,20 @@ function calculateInverseEffectiveMass$1(part, bodyA, bodyB, invMassA, invMassB,
 		part.invI2_r2xAxis[0] = invInertiaB[0] * cx + invInertiaB[4] * cy + invInertiaB[8] * cz;
 		part.invI2_r2xAxis[1] = invInertiaB[1] * cx + invInertiaB[5] * cy + invInertiaB[9] * cz;
 		part.invI2_r2xAxis[2] = invInertiaB[2] * cx + invInertiaB[6] * cy + invInertiaB[10] * cz;
-		invEffectiveMass += invMassB + (part.invI2_r2xAxis[0] * cx + part.invI2_r2xAxis[1] * cy + part.invI2_r2xAxis[2] * cz);
+		_acp_angularTerms[1] = part.invI2_r2xAxis[0] * cx + part.invI2_r2xAxis[1] * cy + part.invI2_r2xAxis[2] * cz;
 	}
+}
+/**
+* calculate inverse effective mass (cached jacobian terms).
+*
+* kept small so it is inlined into its callers: a fractional number passed to or returned from a call that is not
+* inlined is a heap allocation, so the masses and the result stay out of calculateAngularTerms' signature
+*/
+function calculateInverseEffectiveMass$1(part, bodyA, bodyB, invMassA, invMassB, invInertiaA, invInertiaB, r1PlusU, r2, axis) {
+	calculateAngularTerms(part, bodyA, bodyB, invInertiaA, invInertiaB, r1PlusU, r2, axis);
+	let invEffectiveMass = 0;
+	if (bodyA.motionType === 2) invEffectiveMass += invMassA + _acp_angularTerms[0];
+	if (bodyB.motionType === 2) invEffectiveMass += invMassB + _acp_angularTerms[1];
 	return invEffectiveMass;
 }
 /**
@@ -16537,6 +16822,25 @@ function solvePositionConstraint$6(part, bodyA, bodyB, axis, C, baumgarte) {
 * @returns true if position correction was applied
 */
 function solvePositionConstraintWithMassOverride(part, bodyA, bodyB, invMassA, invMassB, axis, C, baumgarte) {
+	_acp_sp_terms[0] = invMassA;
+	_acp_sp_terms[1] = invMassB;
+	_acp_sp_terms[2] = C;
+	_acp_sp_terms[3] = baumgarte;
+	return solvePositionTerms(part, bodyA, bodyB, axis);
+}
+/** the numbers of solvePositionConstraintWithMassOverride: invMassA, invMassB, C, baumgarte */
+const _acp_sp_terms = [
+	.5,
+	.5,
+	.5,
+	.5
+];
+/** the position solve itself. its numbers are in _acp_sp_terms, as each would be a heap allocation as an argument */
+function solvePositionTerms(part, bodyA, bodyB, axis) {
+	const invMassA = _acp_sp_terms[0];
+	const invMassB = _acp_sp_terms[1];
+	const C = _acp_sp_terms[2];
+	const baumgarte = _acp_sp_terms[3];
 	if (C === 0 || !isActive$4(part) || isSpringActive(part.springPart)) return false;
 	const lambda = -part.effectiveMass * baumgarte * C;
 	if (bodyA.motionType === 2) {
@@ -18590,6 +18894,13 @@ const _manifoldBetweenTwoFaces_edgeV2 = /* @__PURE__ */ create$47();
 * @param inShape2Face supporting face on shape 2 (world space)
 */
 function manifoldBetweenTwoFaces(out, inContactPoint1, inContactPoint2, inPenetrationAxis, inMaxContactDistance, inShape1Face, inShape2Face) {
+	_manifoldBetweenTwoFaces_maxContactDistance[0] = inMaxContactDistance;
+	clipFacesToManifold(out, inContactPoint1, inContactPoint2, inPenetrationAxis, inShape1Face, inShape2Face);
+}
+/** the max contact distance of the manifold to generate, a list of one number */
+const _manifoldBetweenTwoFaces_maxContactDistance = [.5];
+function clipFacesToManifold(out, inContactPoint1, inContactPoint2, inPenetrationAxis, inShape1Face, inShape2Face) {
+	const inMaxContactDistance = _manifoldBetweenTwoFaces_maxContactDistance[0];
 	out.numContactPoints = 0;
 	if (Math.min(inShape1Face.numVertices, inShape2Face.numVertices) >= 2 && Math.max(inShape1Face.numVertices, inShape2Face.numVertices) >= 3) {
 		let shape1Face;
@@ -18701,10 +19012,11 @@ function createContactSettings() {
 		relativeAngularSurfaceVelocity: create$47()
 	};
 }
-function setContactSettings(settings, combinedFriction, combinedRestitution, isSensor) {
-	settings.combinedFriction = combinedFriction;
-	settings.combinedRestitution = combinedRestitution;
-	settings.isSensor = isSensor;
+/** the settings of a contact before its listener: the bodies' materials combined, no mass scales, no surface velocities */
+function setContactSettings(settings, bodyA, bodyB) {
+	settings.combinedFriction = combineMaterial(bodyA.friction, bodyB.friction, bodyA.frictionCombineMode, bodyB.frictionCombineMode);
+	settings.combinedRestitution = combineMaterial(bodyA.restitution, bodyB.restitution, bodyA.restitutionCombineMode, bodyB.restitutionCombineMode);
+	settings.isSensor = bodyA.sensor || bodyB.sensor;
 	settings.invMassScale1 = 1;
 	settings.invMassScale2 = 1;
 	settings.invInertiaScale1 = 1;
@@ -18737,19 +19049,24 @@ const _calcBias_v2 = /* @__PURE__ */ create$47();
 * Calculate the normal velocity bias for a contact constraint.
 * Includes speculative contacts, restitution, and gravity+force correction.
 *
+* The bias goes into the point's normal constraint part, and the penetration comes in by point index: as a return
+* value and an argument each would be a heap allocation per contact point.
+*
+* @param constraint contact constraint, with its normal and restitution set
+* @param i index of the contact point, its moment arms and its penetration
 * @param bodyA first body in contact
 * @param bodyB second body in contact
-* @param penetration how far the contact points overlap along the normal (> 0 penetrating, < 0 separated)
-* @param normal contact normal (world space, points from A to B)
-* @param rA moment arm from body A's COM to its contact point
-* @param rB moment arm from body B's COM to its contact point
-* @param combinedRestitution combined restitution coefficient
+* @param settings world settings (gravity, minimum velocity for restitution)
 * @param deltaTime physics time step
-* @param gravity gravity vector
-* @param minVelocityForRestitution minimum velocity threshold for restitution
-* @returns Normal velocity bias for constraint solving
 */
-function calculateNormalVelocityBias(bodyA, bodyB, penetration, normal, rA, rB, combinedRestitution, deltaTime, gravity, minVelocityForRestitution) {
+function calculateNormalVelocityBias(constraint, i, bodyA, bodyB, settings, deltaTime) {
+	const springPart = constraint.contactPoints[i].normalConstraint.springPart;
+	const normal = constraint.normal;
+	const combinedRestitution = constraint.restitution;
+	const gravity = settings.gravity;
+	const penetration = _addContactConstraint_penetrations[i];
+	const rA = _addContactConstraint_rAs[i];
+	const rB = _addContactConstraint_rBs[i];
 	const aIsMoving = bodyA.motionType !== 0;
 	const bIsMoving = bodyB.motionType !== 0;
 	const aIsDynamic = bodyA.motionType === 2;
@@ -18773,11 +19090,14 @@ function calculateNormalVelocityBias(bodyA, bodyB, penetration, normal, rA, rB, 
 		relVelX = _calcBias_v2[0];
 		relVelY = _calcBias_v2[1];
 		relVelZ = _calcBias_v2[2];
-	} else return 0;
+	} else {
+		springPart.bias = 0;
+		return;
+	}
 	const normalVelocity = relVelX * normal[0] + relVelY * normal[1] + relVelZ * normal[2];
 	const speculativeContactVelocityBias = Math.max(0, -penetration / deltaTime);
 	let normalVelocityBias;
-	if (combinedRestitution > 0 && normalVelocity < -minVelocityForRestitution) if (normalVelocity < -speculativeContactVelocityBias) {
+	if (combinedRestitution > 0 && normalVelocity < -settings.solver.minVelocityForRestitution) if (normalVelocity < -speculativeContactVelocityBias) {
 		let relAccelX = 0;
 		let relAccelY = 0;
 		let relAccelZ = 0;
@@ -18814,7 +19134,7 @@ function calculateNormalVelocityBias(bodyA, bodyB, penetration, normal, rA, rB, 
 		normalVelocityBias = combinedRestitution * (normalVelocity - Math.min(0, accelDotNormal * deltaTime));
 	} else normalVelocityBias = speculativeContactVelocityBias;
 	else normalVelocityBias = speculativeContactVelocityBias;
-	return normalVelocityBias;
+	springPart.bias = normalVelocityBias;
 }
 const _addContactConstraint_relativePointOnA = /* @__PURE__ */ create$47();
 const _addContactConstraint_relativePointOnB = /* @__PURE__ */ create$47();
@@ -18839,9 +19159,22 @@ const _addContactConstraint_rBs = [
 	/* @__PURE__ */ create$47(),
 	/* @__PURE__ */ create$47()
 ];
+const _addContactConstraint_penetrations = [
+	0,
+	0,
+	0,
+	0
+];
 const _addContactConstraint_comMinusBaseA = /* @__PURE__ */ create$47();
 const _addContactConstraint_comMinusBaseB = /* @__PURE__ */ create$47();
 const _addContactConstraint_deltaCom = /* @__PURE__ */ create$47();
+/**
+* calculate the constraint properties of one of a contact's axis parts, whose velocity bias is already in its spring part,
+* with the constraint's masses and the inertias bound by beginContactConstraint
+*/
+function setupAxisPart(part, constraint, bodyA, bodyB, rA, rB, axis) {
+	calculateConstraintProperties$6(part, bodyA, bodyB, constraint.invMassA, constraint.invMassB, _invInertiaA, _invInertiaB, rA, rB, axis, part.springPart.bias);
+}
 /**
 * Compute the manifold-level friction setup: each body's friction point (the mean of that body's own contact
 * points, so a speculative contact's separation along the normal does not lengthen the lever arms), each point's
@@ -18893,10 +19226,10 @@ function calculateFrictionConstraintProperties(constraint, bodyA, bodyB, rAs, rB
 	const rB = _addContactConstraint_rB;
 	set$7(rA, fpax, fpay, fpaz);
 	set$7(rB, fpbx, fpby, fpbz);
-	const frictionBias1 = calculateFrictionBias(settings, rA, constraint.tangent1);
-	const frictionBias2 = calculateFrictionBias(settings, rA, constraint.tangent2);
-	calculateConstraintProperties$6(constraint.frictionConstraint1, bodyA, bodyB, constraint.invMassA, constraint.invMassB, _invInertiaA, _invInertiaB, rA, rB, constraint.tangent1, frictionBias1);
-	calculateConstraintProperties$6(constraint.frictionConstraint2, bodyA, bodyB, constraint.invMassA, constraint.invMassB, _invInertiaA, _invInertiaB, rA, rB, constraint.tangent2, frictionBias2);
+	constraint.frictionConstraint1.springPart.bias = calculateFrictionBias(settings, rA, constraint.tangent1);
+	setupAxisPart(constraint.frictionConstraint1, constraint, bodyA, bodyB, rA, rB, constraint.tangent1);
+	constraint.frictionConstraint2.springPart.bias = calculateFrictionBias(settings, rA, constraint.tangent2);
+	setupAxisPart(constraint.frictionConstraint2, constraint, bodyA, bodyB, rA, rB, constraint.tangent2);
 	if (N > 1) {
 		const angBias = settings.relativeAngularSurfaceVelocity[0] * nx + settings.relativeAngularSurfaceVelocity[1] * ny + settings.relativeAngularSurfaceVelocity[2] * nz;
 		calculateConstraintProperties$7(constraint.angularFrictionConstraint, bodyA, bodyB, _invInertiaA, _invInertiaB, constraint.normal, angBias);
@@ -18914,16 +19247,16 @@ function toBodySpace(out, rotation, point, comMinusBase) {
 * cache-hit paths: body and sub-shape ids, sort key, normal and tangent basis, combined materials and
 * scaled inverse masses. binds _invInertiaA/B for the per-point and friction setup that follows.
 */
-function beginContactConstraint(contactConstraints, bodyA, bodyB, subShapeIdA, subShapeIdB, contactIndex, worldSpaceNormal, contactSettings, stepStamp) {
+function beginContactConstraint(contactConstraints, bodyA, bodyB, contact, worldSpaceNormal, contactSettings, stepStamp) {
 	if (contactConstraints.count >= contactConstraints.pool.length) contactConstraints.pool.push(createContactConstraint());
 	const constraint = contactConstraints.pool[contactConstraints.count];
 	contactConstraints.count++;
 	constraint.bodyIndexA = bodyA.index;
 	constraint.bodyIndexB = bodyB.index;
-	constraint.subShapeIdA = subShapeIdA;
-	constraint.subShapeIdB = subShapeIdB;
-	constraint.contactIndex = contactIndex;
-	computeContactSortKey(constraint, bodyA.id, subShapeIdA, bodyB.id, subShapeIdB);
+	constraint.subShapeIdA = contact.subShapeIdA;
+	constraint.subShapeIdB = contact.subShapeIdB;
+	constraint.contactIndex = contact.contactIndex;
+	setContactSortKey(constraint, contact);
 	copy$9(constraint.normal, worldSpaceNormal);
 	const normalX = constraint.normal[0];
 	const normalY = constraint.normal[1];
@@ -18969,25 +19302,24 @@ function beginContactConstraint(contactConstraints, bodyA, bodyB, subShapeIdA, s
 }
 /**
 * finish contact point i of a constraint whose local positions and warm start lambda are already set: its
-* restitution / speculative velocity bias and its non-penetration constraint part, with the moment arms rA / rB
-* from each body's center of mass to that body's own contact point
+* restitution / speculative velocity bias and its non-penetration constraint part. reads the point's moment arms and
+* penetration from _addContactConstraint_rAs / rBs / penetrations
 */
-function setupContactPoint(constraint, i, bodyA, bodyB, rA, rB, penetration, contactSettings, settings, deltaTime) {
-	const cp = constraint.contactPoints[i];
-	const normalVelocityBias = calculateNormalVelocityBias(bodyA, bodyB, penetration, constraint.normal, rA, rB, contactSettings.combinedRestitution, deltaTime, settings.gravity, settings.solver.minVelocityForRestitution);
-	calculateConstraintProperties$6(cp.normalConstraint, bodyA, bodyB, constraint.invMassA, constraint.invMassB, _invInertiaA, _invInertiaB, rA, rB, constraint.normal, normalVelocityBias);
+function setupContactPoint(constraint, i, bodyA, bodyB, settings, deltaTime) {
+	calculateNormalVelocityBias(constraint, i, bodyA, bodyB, settings, deltaTime);
+	setupAxisPart(constraint.contactPoints[i].normalConstraint, constraint, bodyA, bodyB, _addContactConstraint_rAs[i], _addContactConstraint_rBs[i], constraint.normal);
 }
 /**
 * manifold-level friction: 2 linear parts + 1 angular part anchored at each body's friction point,
-* with the previous step's lambdas transferred wholesale (zero for a new contact). the transferred
+* with the previous step's lambdas transferred wholesale (zero for a new contact, which has no prev). the transferred
 * lambdas are mirrored into the write-side cache so they're a no-op if the constraint never runs
 * (e.g. fully kinematic pair).
 */
-function setupFrictionConstraints(constraint, bodyA, bodyB, contactSettings, prevFrictionLambda1, prevFrictionLambda2, prevAngularFrictionLambda, curr) {
+function setupFrictionConstraints(constraint, bodyA, bodyB, contactSettings, prev, curr) {
 	if (contactSettings.combinedFriction > 0 && constraint.numContactPoints > 0) {
-		constraint.frictionConstraint1.totalLambda = prevFrictionLambda1;
-		constraint.frictionConstraint2.totalLambda = prevFrictionLambda2;
-		constraint.angularFrictionConstraint.totalLambda = prevAngularFrictionLambda;
+		constraint.frictionConstraint1.totalLambda = prev ? prev.frictionLambda1 : 0;
+		constraint.frictionConstraint2.totalLambda = prev ? prev.frictionLambda2 : 0;
+		constraint.angularFrictionConstraint.totalLambda = prev ? prev.angularFrictionLambda : 0;
 		calculateFrictionConstraintProperties(constraint, bodyA, bodyB, _addContactConstraint_rAs, _addContactConstraint_rBs, contactSettings);
 		curr.frictionLambda1 = constraint.frictionConstraint1.totalLambda;
 		curr.frictionLambda2 = constraint.frictionConstraint2.totalLambda;
@@ -19001,6 +19333,23 @@ function setupFrictionConstraints(constraint, bodyA, bodyB, contactSettings, pre
 		curr.angularFrictionLambda = 0;
 	}
 }
+/** contacts.findContactInPair with the sub-shape ids of a manifold, which are too large to pass without an allocation each */
+function findContactOfManifold(contactsState, pairs, pairRecordIndex, contactManifold) {
+	const subShapeIdA = contactManifold.subShapeIdA;
+	const subShapeIdB = contactManifold.subShapeIdB;
+	let contactIndex = pairs.firstContact[pairRecordIndex];
+	while (contactIndex !== -1) {
+		const contact = contactsState.contacts[contactIndex];
+		if (contact.subShapeIdA === subShapeIdA && contact.subShapeIdB === subShapeIdB) return contact;
+		contactIndex = contact.nextInPair;
+	}
+	return null;
+}
+/** whether a contact point is close enough to a cached one, on both bodies, to take over its impulse */
+function isSameContactPoint(cp, cached, settings) {
+	const threshold = settings.contacts.contactPointPreserveLambdaMaxDistSq;
+	return squaredDistance(cp.localPositionA, cached.position1) <= threshold && squaredDistance(cp.localPositionB, cached.position2) <= threshold;
+}
 /**
 * add a contact constraint from a new manifold.
 * stepStamp keys the per-step world inverse inertia memo (bodies.stepStamp).
@@ -19012,7 +19361,7 @@ function addContactConstraint(contactConstraints, contactsState, pairs, pairReco
 		bodyB = temp;
 		swapShapes(contactManifold);
 	}
-	const existingContact = findContactInPair(contactsState, pairs, pairRecordIndex, contactManifold.subShapeIdA, contactManifold.subShapeIdB);
+	const existingContact = findContactOfManifold(contactsState, pairs, pairRecordIndex, contactManifold);
 	const contact = existingContact ?? createContact(contactsState, pairs, pairRecordIndex, bodyA, bodyB, contactManifold.subShapeIdA, contactManifold.subShapeIdB);
 	contact.lastProcessedFrame = contactsState.frameStamp;
 	const prev = getReadManifold(contact, contactsState);
@@ -19022,7 +19371,7 @@ function addContactConstraint(contactConstraints, contactsState, pairs, pairReco
 	multiply3x3TransposedVec(curr.contactNormal, rotB, contactManifold.worldSpaceNormal);
 	normalize$2(curr.contactNormal, curr.contactNormal);
 	curr.numContactPoints = contactManifold.numContactPoints;
-	const contactSettings = setContactSettings(_addContactConstraint_contactSettings, combineMaterial(bodyA.friction, bodyB.friction, bodyA.frictionCombineMode, bodyB.frictionCombineMode), combineMaterial(bodyA.restitution, bodyB.restitution, bodyA.restitutionCombineMode, bodyB.restitutionCombineMode), bodyA.sensor || bodyB.sensor);
+	const contactSettings = setContactSettings(_addContactConstraint_contactSettings, bodyA, bodyB);
 	contactManifold.materialIdA = getShapeMaterial(bodyA.shape, contactManifold.subShapeIdA);
 	contactManifold.materialIdB = getShapeMaterial(bodyB.shape, contactManifold.subShapeIdB);
 	if (existingContact) {
@@ -19030,7 +19379,7 @@ function addContactConstraint(contactConstraints, contactsState, pairs, pairReco
 		contactListener?.onContactPersisted?.(bodyA, bodyB, contactManifold, contactSettings);
 	} else contactListener?.onContactAdded?.(bodyA, bodyB, contactManifold, contactSettings);
 	if (!contactSettings.isSensor && (bodyA.motionType === 2 && contactSettings.invMassScale1 !== 0 || bodyB.motionType === 2 && contactSettings.invMassScale2 !== 0)) {
-		const constraint = beginContactConstraint(contactConstraints, bodyA, bodyB, contactManifold.subShapeIdA, contactManifold.subShapeIdB, contact.contactIndex, contactManifold.worldSpaceNormal, contactSettings, stepStamp);
+		const constraint = beginContactConstraint(contactConstraints, bodyA, bodyB, contact, contactManifold.worldSpaceNormal, contactSettings, stepStamp);
 		const comMinusBaseA = subtract$1(_addContactConstraint_comMinusBaseA, bodyA.centerOfMassPosition, contactManifold.baseOffset);
 		const comMinusBaseB = subtract$1(_addContactConstraint_comMinusBaseB, bodyB.centerOfMassPosition, contactManifold.baseOffset);
 		for (let i = 0; i < contactManifold.numContactPoints; i++) {
@@ -19048,27 +19397,23 @@ function addContactConstraint(contactConstraints, contactsState, pairs, pairReco
 			let lambdaSet = false;
 			if (existingContact) for (let j = 0; j < prev.numContactPoints; j++) {
 				const point = prev.contactPoints[j];
-				const dist1Sq = squaredDistance(cp.localPositionA, point.position1);
-				const dist2Sq = squaredDistance(cp.localPositionB, point.position2);
-				const threshold = settings.contacts.contactPointPreserveLambdaMaxDistSq;
-				if (dist1Sq <= threshold && dist2Sq <= threshold) {
+				if (isSameContactPoint(cp, point, settings)) {
 					cp.normalConstraint.totalLambda = point.normalLambda;
 					lambdaSet = true;
 					break;
 				}
 			}
 			if (!lambdaSet) cp.normalConstraint.totalLambda = 0;
-			const penetration = (pointA[0] - pointB[0]) * contactManifold.worldSpaceNormal[0] + (pointA[1] - pointB[1]) * contactManifold.worldSpaceNormal[1] + (pointA[2] - pointB[2]) * contactManifold.worldSpaceNormal[2];
-			const rA = subtract$1(_addContactConstraint_rAs[i], pointA, comMinusBaseA);
-			const rB = subtract$1(_addContactConstraint_rBs[i], pointB, comMinusBaseB);
-			setupContactPoint(constraint, i, bodyA, bodyB, rA, rB, penetration, contactSettings, settings, deltaTime);
+			_addContactConstraint_penetrations[i] = (pointA[0] - pointB[0]) * contactManifold.worldSpaceNormal[0] + (pointA[1] - pointB[1]) * contactManifold.worldSpaceNormal[1] + (pointA[2] - pointB[2]) * contactManifold.worldSpaceNormal[2];
+			subtract$1(_addContactConstraint_rAs[i], pointA, comMinusBaseA);
+			subtract$1(_addContactConstraint_rBs[i], pointB, comMinusBaseB);
+			setupContactPoint(constraint, i, bodyA, bodyB, settings, deltaTime);
 			const cachedPoint = curr.contactPoints[i];
 			copy$9(cachedPoint.position1, cp.localPositionA);
 			copy$9(cachedPoint.position2, cp.localPositionB);
 			cachedPoint.normalLambda = cp.normalConstraint.totalLambda;
 		}
-		if (existingContact) setupFrictionConstraints(constraint, bodyA, bodyB, contactSettings, prev.frictionLambda1, prev.frictionLambda2, prev.angularFrictionLambda, curr);
-		else setupFrictionConstraints(constraint, bodyA, bodyB, contactSettings, 0, 0, 0, curr);
+		setupFrictionConstraints(constraint, bodyA, bodyB, contactSettings, existingContact ? prev : null, curr);
 		return true;
 	}
 	const comMinusBaseA = subtract$1(_addContactConstraint_comMinusBaseA, bodyA.centerOfMassPosition, contactManifold.baseOffset);
@@ -19145,7 +19490,7 @@ function addContactConstraintFromCache(contactConstraints, contactsState, bodyA,
 		multiply3x3Vec(positionsB[i], rotB, prevPoint.position2);
 		add$3(positionsB[i], positionsB[i], bodyB.centerOfMassPosition);
 	}
-	const contactSettings = setContactSettings(_addContactConstraint_contactSettings, combineMaterial(bodyA.friction, bodyB.friction, bodyA.frictionCombineMode, bodyB.frictionCombineMode), combineMaterial(bodyA.restitution, bodyB.restitution, bodyA.restitutionCombineMode, bodyB.restitutionCombineMode), bodyA.sensor || bodyB.sensor);
+	const contactSettings = setContactSettings(_addContactConstraint_contactSettings, bodyA, bodyB);
 	if (contactListener?.onContactPersisted) {
 		const listenerManifold = _fromCache_listenerManifold;
 		resetContactManifold(listenerManifold);
@@ -19173,7 +19518,7 @@ function addContactConstraintFromCache(contactConstraints, contactsState, bodyA,
 		contactListener.onContactPersisted(bodyA, bodyB, listenerManifold, contactSettings);
 	}
 	if (!contactSettings.isSensor && (bodyA.motionType === 2 && contactSettings.invMassScale1 !== 0 || bodyB.motionType === 2 && contactSettings.invMassScale2 !== 0)) {
-		const constraint = beginContactConstraint(contactConstraints, bodyA, bodyB, contact.subShapeIdA, contact.subShapeIdB, contact.contactIndex, worldSpaceNormal, contactSettings, stepStamp);
+		const constraint = beginContactConstraint(contactConstraints, bodyA, bodyB, contact, worldSpaceNormal, contactSettings, stepStamp);
 		const deltaCom = subtract$1(_addContactConstraint_deltaCom, bodyA.centerOfMassPosition, bodyB.centerOfMassPosition);
 		for (let i = 0; i < numContactPoints; i++) {
 			const cp = constraint.contactPoints[i];
@@ -19186,10 +19531,10 @@ function addContactConstraintFromCache(contactConstraints, contactsState, bodyA,
 			cp.normalConstraint.totalLambda = prevPoint.normalLambda;
 			const rA = multiply3x3Vec(_addContactConstraint_rAs[i], rotA, prevPoint.position1);
 			const rB = multiply3x3Vec(_addContactConstraint_rBs[i], rotB, prevPoint.position2);
-			const penetration = (rA[0] - rB[0] + deltaCom[0]) * worldSpaceNormal[0] + (rA[1] - rB[1] + deltaCom[1]) * worldSpaceNormal[1] + (rA[2] - rB[2] + deltaCom[2]) * worldSpaceNormal[2];
-			setupContactPoint(constraint, i, bodyA, bodyB, rA, rB, penetration, contactSettings, settings, deltaTime);
+			_addContactConstraint_penetrations[i] = (rA[0] - rB[0] + deltaCom[0]) * worldSpaceNormal[0] + (rA[1] - rB[1] + deltaCom[1]) * worldSpaceNormal[1] + (rA[2] - rB[2] + deltaCom[2]) * worldSpaceNormal[2];
+			setupContactPoint(constraint, i, bodyA, bodyB, settings, deltaTime);
 		}
-		setupFrictionConstraints(constraint, bodyA, bodyB, contactSettings, prev.frictionLambda1, prev.frictionLambda2, prev.angularFrictionLambda, curr);
+		setupFrictionConstraints(constraint, bodyA, bodyB, contactSettings, prev, curr);
 		return true;
 	}
 	for (let i = 0; i < numContactPoints; i++) curr.contactPoints[i].normalLambda = 0;
@@ -19729,13 +20074,14 @@ const _solvePos_rotB = /* @__PURE__ */ create$41();
 * @param contactConstraints contact constraint state
 * @param bodies body array
 * @param constraintIndices indices of constraints to solve (from island)
-* @param penetrationSlop allowed penetration before correction
-* @param baumgarteFactor position correction factor 0-1
-* @param maxPenetrationDistance maximum distance to correct in a single iteration
+* @param solverSettings allowed penetration, position correction factor and maximum correction in a single iteration
 * @returns true if any impulses were applied
 *
 */
-function solvePositionConstraintsForIsland(contactConstraints, bodies, constraintIndices, penetrationSlop, baumgarteFactor, maxPenetrationDistance) {
+function solvePositionConstraintsForIsland(contactConstraints, bodies, constraintIndices, solverSettings) {
+	const penetrationSlop = solverSettings.penetrationSlop;
+	const baumgarteFactor = solverSettings.baumgarteFactor;
+	const maxPenetrationDistance = solverSettings.maxPenetrationDistance;
 	let anyImpulseApplied = false;
 	for (let i = 0; i < constraintIndices.length; i++) {
 		const constraintIndex = constraintIndices[i];
@@ -19760,46 +20106,69 @@ function solvePositionConstraintsForIsland(contactConstraints, bodies, constrain
 			if (separation >= 0) continue;
 			if (!inertiaComputed) {
 				inertiaComputed = true;
-				if (bodyA.motionType === 2) getInverseInertiaForRotation(_solvePos_invInertiaA, bodyA.motionProperties, _solvePos_rotA);
-				if (bodyB.motionType === 2) getInverseInertiaForRotation(_solvePos_invInertiaB, bodyB.motionProperties, _solvePos_rotB);
+				if (bodyA.motionType === 2) {
+					getInverseInertiaForRotation(_solvePos_invInertiaA, bodyA.motionProperties, _solvePos_rotA);
+					if (constraint.invInertiaScaleA !== 1) multiplyScalar(_solvePos_invInertiaA, _solvePos_invInertiaA, constraint.invInertiaScaleA);
+				}
+				if (bodyB.motionType === 2) {
+					getInverseInertiaForRotation(_solvePos_invInertiaB, bodyB.motionProperties, _solvePos_rotB);
+					if (constraint.invInertiaScaleB !== 1) multiplyScalar(_solvePos_invInertiaB, _solvePos_invInertiaB, constraint.invInertiaScaleB);
+				}
 			}
-			calculateConstraintPropertiesWithMassOverride(cp.normalConstraint, bodyA, bodyB, constraint.invMassA, constraint.invMassB, constraint.invInertiaScaleA, constraint.invInertiaScaleB, _solvePos_invInertiaA, _solvePos_invInertiaB, rA, rB, normal, 0);
+			calculateConstraintProperties$6(cp.normalConstraint, bodyA, bodyB, constraint.invMassA, constraint.invMassB, _solvePos_invInertiaA, _solvePos_invInertiaB, rA, rB, normal, 0);
 			if (solvePositionConstraintWithMassOverride(cp.normalConstraint, bodyA, bodyB, constraint.invMassA, constraint.invMassB, normal, separation, baumgarteFactor)) anyImpulseApplied = true;
 		}
 	}
 	return anyImpulseApplied;
 }
-let _sortKeyHigh = 0;
-let _sortKeyLow = 0;
-/** fold the four little endian bytes of a u32 into the 64 bit fnv-1a hash held in _sortKeyHigh / _sortKeyLow */
-function fnv1a64Word(word) {
-	let high = _sortKeyHigh;
-	let low = _sortKeyLow;
-	for (let byte = 0; byte < 4; byte++) {
-		low = (low ^ word >>> byte * 8 & 255) >>> 0;
-		const lowProduct = low * 435;
-		high = Math.imul(high, 435) + Math.floor(lowProduct / 4294967296) + (low << 8) >>> 0;
-		low = lowProduct >>> 0;
+/** the six u32 words hashed into a contact's sort key */
+const _sortKeyWords = [
+	0,
+	0,
+	0,
+	0,
+	0,
+	0
+];
+/** the 64 bit fnv-1a hash of _sortKeyWords, each word as its four little endian bytes */
+function hashSortKeyWords(out) {
+	let high = 3421674724;
+	let low = 2216829733;
+	for (let i = 0; i < 6; i++) {
+		const word = _sortKeyWords[i];
+		for (let shift = 0; shift < 32; shift += 8) {
+			low = (low ^ word >>> shift & 255) >>> 0;
+			const lowProduct = low * 435;
+			high = Math.imul(high, 435) + Math.floor(lowProduct / 4294967296) + (low << 8) >>> 0;
+			low = lowProduct >>> 0;
+		}
 	}
-	_sortKeyHigh = high;
-	_sortKeyLow = low;
+	out.sortKeyHigh = high;
+	out.sortKeyLow = low;
 }
 /**
-* the contact's sort key: the 64 bit fnv-1a hash of body id a, sub shape id a, body id b, sub shape id b, each id
-* as its little endian bytes (a body id as 8: index then sequence), stored as two u32 halves
-* (jolt: SubShapeIDPair::GetHash, over 4 byte body ids)
+* computeContactSortKey for a contact's own ids. the ids are mostly too large for a small integer, so each one passed to a
+* call would be a heap allocation per contact: they go from the contact to the words directly
 */
-function computeContactSortKey(out, bodyIdA, subShapeIdA, bodyIdB, subShapeIdB) {
-	_sortKeyHigh = 3421674724;
-	_sortKeyLow = 2216829733;
-	fnv1a64Word(bodyIdA >>> 0);
-	fnv1a64Word(Math.floor(bodyIdA / 4294967296));
-	fnv1a64Word(subShapeIdA);
-	fnv1a64Word(bodyIdB >>> 0);
-	fnv1a64Word(Math.floor(bodyIdB / 4294967296));
-	fnv1a64Word(subShapeIdB);
-	out.sortKeyHigh = _sortKeyHigh;
-	out.sortKeyLow = _sortKeyLow;
+function setContactSortKey(constraint, contact) {
+	_sortKeyWords[0] = contact.bodyIdA >>> 0;
+	_sortKeyWords[1] = Math.floor(contact.bodyIdA / 4294967296);
+	_sortKeyWords[2] = contact.subShapeIdA;
+	_sortKeyWords[3] = contact.bodyIdB >>> 0;
+	_sortKeyWords[4] = Math.floor(contact.bodyIdB / 4294967296);
+	_sortKeyWords[5] = contact.subShapeIdB;
+	hashSortKeyWords(constraint);
+}
+/** whether contact constraint a is solved before b: by sort key, then body a id, then body b id */
+function isContactSolvedBefore(aIdx, bIdx, contactConstraints, bodies) {
+	const a = contactConstraints.pool[aIdx];
+	const b = contactConstraints.pool[bIdx];
+	if (a.sortKeyHigh !== b.sortKeyHigh) return a.sortKeyHigh < b.sortKeyHigh;
+	if (a.sortKeyLow !== b.sortKeyLow) return a.sortKeyLow < b.sortKeyLow;
+	const bodyAIdA = bodies.pool[a.bodyIndexA].id;
+	const bodyAIdB = bodies.pool[b.bodyIndexA].id;
+	if (bodyAIdA !== bodyAIdB) return bodyAIdA < bodyAIdB;
+	return bodies.pool[a.bodyIndexB].id < bodies.pool[b.bodyIndexB].id;
 }
 /**
 * Sort contact constraint indices for deterministic solving.
@@ -19809,17 +20178,8 @@ function computeContactSortKey(out, bodyIdA, subShapeIdA, bodyIdB, subShapeIdB) 
 * 3. Body B ID
 */
 function sortContactIndices(contactConstraints, bodies, contactIndices) {
-	contactIndices.sort((aIdx, bIdx) => {
-		const a = contactConstraints.pool[aIdx];
-		const b = contactConstraints.pool[bIdx];
-		if (!a || !b) return 0;
-		if (a.sortKeyHigh !== b.sortKeyHigh) return a.sortKeyHigh - b.sortKeyHigh;
-		if (a.sortKeyLow !== b.sortKeyLow) return a.sortKeyLow - b.sortKeyLow;
-		const bodyAIdA = bodies.pool[a.bodyIndexA]?.id ?? 0;
-		const bodyAIdB = bodies.pool[b.bodyIndexA]?.id ?? 0;
-		if (bodyAIdA !== bodyAIdB) return bodyAIdA - bodyAIdB;
-		return (bodies.pool[a.bodyIndexB]?.id ?? 0) - (bodies.pool[b.bodyIndexB]?.id ?? 0);
-	});
+	if (contactIndices.length < 2) return;
+	sortIndices(contactIndices, isContactSolvedBefore, contactConstraints, bodies);
 }
 //#endregion
 //#region src/constraints/distance-constraint.ts
@@ -24106,20 +24466,18 @@ const _collideConvex_relativeRot = /* @__PURE__ */ create$44();
 const _collideConvex_relativePos = /* @__PURE__ */ create$47();
 const _collideConvex_rotatedRelativePos = /* @__PURE__ */ create$47();
 const _collideConvex_posA = /* @__PURE__ */ create$47();
-/**
-* World-space entry point for convex vs convex collision detection.
-* Transforms shapes into local space and delegates to collideConvexVsConvexLocal.
-*/
-function collideConvexVsConvex(collector, settings, shapeA, subShapeIdA, _subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, _subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
-	set$4(_collideConvex_quatA, quatAX, quatAY, quatAZ, quatAW);
-	set$4(_collideConvex_quatB, quatBX, quatBY, quatBZ, quatBW);
-	set$7(_collideConvex_posA, posAX, posAY, posAZ);
+const _collideConvex_posB = /* @__PURE__ */ create$47();
+function collideConvexVsConvexPlaced(collector, settings, shapeA, shapeB, placements) {
+	const subShapeIdA = placements[0];
+	const subShapeIdB = placements[12];
+	const posA = _collideConvex_posA;
+	const posB = _collideConvex_posB;
+	readPlacement(posA, _collideConvex_quatA, _collideConvex_scaleA, placements, 0);
+	readPlacement(posB, _collideConvex_quatB, _collideConvex_scaleB, placements, 12);
 	conjugate(_collideConvex_invQuatA, _collideConvex_quatA);
 	multiply$1(_collideConvex_relativeRot, _collideConvex_invQuatA, _collideConvex_quatB);
-	set$7(_collideConvex_relativePos, posBX - posAX, posBY - posAY, posBZ - posAZ);
+	subtract$1(_collideConvex_relativePos, posB, posA);
 	transformQuat(_collideConvex_rotatedRelativePos, _collideConvex_relativePos, _collideConvex_invQuatA);
-	set$7(_collideConvex_scaleA, scaleAX, scaleAY, scaleAZ);
-	set$7(_collideConvex_scaleB, scaleBX, scaleBY, scaleBZ);
 	const transformAInWorld = _collideConvex_AtoWorld;
 	fromRotationTranslation(transformAInWorld, _collideConvex_quatA, _collideConvex_posA);
 	const transformBInA = _collideConvex_BtoA;
@@ -24127,11 +24485,22 @@ function collideConvexVsConvex(collector, settings, shapeA, subShapeIdA, _subSha
 	collideConvexVsConvexLocal(collector, settings, shapeA, subShapeIdA, shapeB, subShapeIdB, transformBInA, transformAInWorld, _collideConvex_scaleA, _collideConvex_scaleB);
 }
 /**
+* World-space entry point for convex vs convex collision detection.
+* Transforms shapes into local space and delegates to collideConvexVsConvexLocal.
+*/
+const collideConvexVsConvex = /* @__PURE__ */ placedCollideFn(collideConvexVsConvexPlaced);
+/**
 * Local-space collision detection for convex vs convex.
 * Operates in shape A's local space. Shape B's transform is relative to A.
 */
 function collideConvexVsConvexLocal(collector, settings, shapeA, subShapeIdA, shapeB, subShapeIdB, transformBInA, transformAInWorld, scaleA, scaleB) {
-	const { maxSeparationDistance, collisionTolerance, penetrationTolerance } = settings;
+	_collideConvex_hit.subShapeIdA = subShapeIdA;
+	_collideConvex_hit.subShapeIdB = subShapeIdB;
+	collideConvexInA(collector, settings, shapeA, shapeB, transformBInA, transformAInWorld, scaleA, scaleB);
+}
+/** the sub shape ids are those already in `_collideConvex_hit`: as arguments they would be heap allocations */
+function collideConvexInA(collector, settings, shapeA, shapeB, transformBInA, transformAInWorld, scaleA, scaleB) {
+	const { maxSeparationDistance } = settings;
 	const supportA = _collideConvex_supportA;
 	const supportB = _collideConvex_supportB;
 	setShapeSupport(supportA, shapeA, 1, scaleA);
@@ -24153,7 +24522,7 @@ function collideConvexVsConvexLocal(collector, settings, shapeA, subShapeIdA, sh
 	const penetrationDepth = _collideConvex_penetrationDepth;
 	const simplex = _collideConvex_simplex;
 	let maxSeparationDistanceToUse = maxSeparationDistance;
-	penetrationDepthStepGJK(penetrationDepth, simplex, supportA, supportB, supportA.convexRadius + maxSeparationDistanceToUse, supportB.convexRadius, penetrationAxis, collisionTolerance);
+	stepSupportsGJK(penetrationDepth, simplex, supportA, supportB, penetrationAxis, settings);
 	switch (penetrationDepth.status) {
 		case 0: return;
 		case 1: break;
@@ -24164,7 +24533,7 @@ function collideConvexVsConvexLocal(collector, settings, shapeA, subShapeIdA, sh
 			supportA.addRadius = maxSeparationDistanceToUse;
 			supportB.hasTransform = true;
 			copy$5(supportB.transform, transformBInA);
-			if (!penetrationDepthStepEPA(penetrationDepth, supportA, supportB, penetrationTolerance, simplex)) return;
+			if (!stepSupportsEPA(penetrationDepth, supportA, supportB, simplex, settings)) return;
 			break;
 		default: throw new Error(`Invalid penetration depth status: ${penetrationDepth.status}`);
 	}
@@ -24193,17 +24562,15 @@ function collideConvexVsConvexLocal(collector, settings, shapeA, subShapeIdA, sh
 	transformMat4$1(_collideConvex_hit.pointB, penetrationDepth.pointB, transformAInWorld);
 	multiply3x3Vec(_collideConvex_hit.penetrationAxis, transformAInWorld, penetrationDepth.penetrationAxis);
 	_collideConvex_hit.penetration = penetration;
-	_collideConvex_hit.subShapeIdA = subShapeIdA;
-	_collideConvex_hit.subShapeIdB = subShapeIdB;
 	_collideConvex_hit.bodyIdB = collector.bodyIdB;
 	if (settings.collectFaces) {
 		_collideConvex_faceDirA[0] = -penetrationDepth.penetrationAxis[0];
 		_collideConvex_faceDirA[1] = -penetrationDepth.penetrationAxis[1];
 		_collideConvex_faceDirA[2] = -penetrationDepth.penetrationAxis[2];
-		getShapeSupportingFace(_collideConvex_hit.faceA, shapeA, subShapeIdA, _collideConvex_faceDirA, transformAInWorld, scaleA);
+		getShapeSupportingFace(_collideConvex_hit.faceA, shapeA, _collideConvex_hit.subShapeIdA, _collideConvex_faceDirA, transformAInWorld, scaleA);
 		multiply3x3TransposedVec(_collideConvex_faceDirB, transformBInA, penetrationDepth.penetrationAxis);
 		multiply(_collideConvex_BtoWorld, transformAInWorld, transformBInA);
-		getShapeSupportingFace(_collideConvex_hit.faceB, shapeB, subShapeIdB, _collideConvex_faceDirB, _collideConvex_BtoWorld, scaleB);
+		getShapeSupportingFace(_collideConvex_hit.faceB, shapeB, _collideConvex_hit.subShapeIdB, _collideConvex_faceDirB, _collideConvex_BtoWorld, scaleB);
 	} else {
 		_collideConvex_hit.faceA.numVertices = 0;
 		_collideConvex_hit.faceB.numVertices = 0;
@@ -24390,7 +24757,14 @@ const _collideSphereVsBox_faceDirection = /* @__PURE__ */ create$47();
 * nothing round-trips through module scratch. The faces branch keeps its arrays — they feed
 * getShapeSupportingFace, and it only runs when faces were asked for.
 */
-function collideSphereVsBox(collector, settings, shapeA, subShapeIdA, _subShapeIdBitsA, posAX, posAY, posAZ, _quatAX, _quatAY, _quatAZ, _quatAW, scaleAX, _scaleAY, _scaleAZ, shapeB, subShapeIdB, _subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+function collideSphereVsBoxPlaced(collector, settings, shapeA, shapeB, placements) {
+	const subShapeIdA = placements[0];
+	const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+	const scaleAX = placements[9];
+	const subShapeIdB = placements[12];
+	const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+	const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+	const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
 	const sphereShape = shapeA;
 	const boxShape = shapeB;
 	const sphereRadius = sphereShape.radius * Math.abs(scaleAX);
@@ -24504,8 +24878,12 @@ function collideSphereVsBox(collector, settings, shapeA, subShapeIdA, _subShapeI
 	hit.subShapeIdB = subShapeIdB;
 	hit.bodyIdB = collector.bodyIdB;
 	if (settings.collectFaces) {
-		set$7(_collideSphereVsBox_faceDirection, -normalX, -normalY, -normalZ);
-		set$7(_collideSphereVsBox_boxScale, scaleBX, scaleBY, scaleBZ);
+		_collideSphereVsBox_faceDirection[0] = -normalX;
+		_collideSphereVsBox_faceDirection[1] = -normalY;
+		_collideSphereVsBox_faceDirection[2] = -normalZ;
+		_collideSphereVsBox_boxScale[0] = scaleBX;
+		_collideSphereVsBox_boxScale[1] = scaleBY;
+		_collideSphereVsBox_boxScale[2] = scaleBZ;
 		const boxToWorld = _collideSphereVsBox_boxToWorld;
 		boxToWorld[0] = m0;
 		boxToWorld[1] = m1;
@@ -24531,6 +24909,8 @@ function collideSphereVsBox(collector, settings, shapeA, subShapeIdA, _subShapeI
 	}
 	collector.addHit(hit);
 }
+/** analytical sphere vs box collision, a is the sphere and b the box: see collideSphereVsBoxPlaced */
+const collideSphereVsBox = /* @__PURE__ */ placedCollideFn(collideSphereVsBoxPlaced);
 function computeMassProperties$11(out, shape) {
 	setMassAndInertiaOfSolidBox(out, scale$4(_computeBoxMassProperties_fullExtents, shape.halfExtents, 2), shape.density);
 }
@@ -25012,6 +25392,39 @@ const _boundsInCompoundSpace_localPos = /* @__PURE__ */ create$47();
 const _boundsInCompoundSpace_localQuat = /* @__PURE__ */ create$44();
 const _boundsInCompoundSpace_scale = /* @__PURE__ */ create$47();
 const _boundsInCompoundSpace_transform = /* @__PURE__ */ create$41();
+/** boundsInCompoundSpace for placed shapes, the two given by the index of their numbers, grown by the max separation distance */
+function placedBoundsInCompoundSpace(out, shape, placements, shapeIndex, compoundIndex, settings) {
+	const invQuat = _boundsInCompoundSpace_invQuat;
+	invQuat[0] = -placements[compoundIndex + 5];
+	invQuat[1] = -placements[compoundIndex + 6];
+	invQuat[2] = -placements[compoundIndex + 7];
+	invQuat[3] = placements[compoundIndex + 8];
+	const localPos = _boundsInCompoundSpace_localPos;
+	localPos[0] = placements[shapeIndex + 2] - placements[compoundIndex + 2];
+	localPos[1] = placements[shapeIndex + 3] - placements[compoundIndex + 3];
+	localPos[2] = placements[shapeIndex + 4] - placements[compoundIndex + 4];
+	transformQuat(localPos, localPos, invQuat);
+	const localQuat = _boundsInCompoundSpace_localQuat;
+	localQuat[0] = placements[shapeIndex + 5];
+	localQuat[1] = placements[shapeIndex + 6];
+	localQuat[2] = placements[shapeIndex + 7];
+	localQuat[3] = placements[shapeIndex + 8];
+	multiply$1(localQuat, invQuat, localQuat);
+	const scale = _boundsInCompoundSpace_scale;
+	scale[0] = placements[shapeIndex + 9];
+	scale[1] = placements[shapeIndex + 10];
+	scale[2] = placements[shapeIndex + 11];
+	const transform = fromRotationTranslationScale(_boundsInCompoundSpace_transform, localQuat, localPos, scale);
+	transformMat4(out, shape.aabb, transform);
+	const expand = settings.maxSeparationDistance;
+	out[0] -= expand;
+	out[1] -= expand;
+	out[2] -= expand;
+	out[3] += expand;
+	out[4] += expand;
+	out[5] += expand;
+	divideBoxByScale$1(out, placements[compoundIndex + 9], placements[compoundIndex + 10], placements[compoundIndex + 11]);
+}
 /** the bounds of a posed shape in the unscaled space of a posed compound, grown by `expand` on every side */
 function boundsInCompoundSpace(out, shape, posX, posY, posZ, quatX, quatY, quatZ, quatW, scaleX, scaleY, scaleZ, compoundPosX, compoundPosY, compoundPosZ, compoundQuatX, compoundQuatY, compoundQuatZ, compoundQuatW, compoundScaleX, compoundScaleY, compoundScaleZ, expand) {
 	const invQuat = set$4(_boundsInCompoundSpace_invQuat, -compoundQuatX, -compoundQuatY, -compoundQuatZ, compoundQuatW);
@@ -25249,10 +25662,18 @@ function collidePointVsCompound(collector, settings, pointX, pointY, pointZ, sha
 }
 const _transformedTranslation = /* @__PURE__ */ create$47();
 const _queryBounds = /* @__PURE__ */ create$38();
-function collideCompoundVsShape(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+function collideCompoundVsShapePlaced(collector, settings, shapeA, shapeB, placements) {
+	const subShapeIdA = placements[0], subShapeIdBitsA = placements[1];
+	const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+	const quatAX = placements[5], quatAY = placements[6], quatAZ = placements[7], quatAW = placements[8];
+	const scaleAX = placements[9], scaleAY = placements[10], scaleAZ = placements[11];
+	const subShapeIdB = placements[12], subShapeIdBitsB = placements[13];
+	const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+	const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+	const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
 	const compound = shapeA;
 	const queryBounds = _queryBounds;
-	boundsInCompoundSpace(queryBounds, shapeB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, settings.maxSeparationDistance);
+	placedBoundsInCompoundSpace(queryBounds, shapeB, placements, 12, 0, settings);
 	const queryMinX = queryBounds[0];
 	const queryMinY = queryBounds[1];
 	const queryMinZ = queryBounds[2];
@@ -25268,21 +25689,60 @@ function collideCompoundVsShape(collector, settings, shapeA, subShapeIdA, subSha
 		_subShapeIdBuilder.value = subShapeIdA;
 		_subShapeIdBuilder.currentBit = subShapeIdBitsA;
 		pushIndex(_subShapeIdBuilder, _subShapeIdBuilder, childIndex, compound.children.length);
-		set$7(_posA, posAX, posAY, posAZ);
-		set$4(_quatA, quatAX, quatAY, quatAZ, quatAW);
-		set$7(_transformedTranslation, child.position[0] * scaleAX, child.position[1] * scaleAY, child.position[2] * scaleAZ);
+		_posA[0] = posAX;
+		_posA[1] = posAY;
+		_posA[2] = posAZ;
+		_quatA[0] = quatAX;
+		_quatA[1] = quatAY;
+		_quatA[2] = quatAZ;
+		_quatA[3] = quatAW;
+		_transformedTranslation[0] = child.position[0] * scaleAX;
+		_transformedTranslation[1] = child.position[1] * scaleAY;
+		_transformedTranslation[2] = child.position[2] * scaleAZ;
 		transformQuat(_transformedTranslation, _transformedTranslation, _quatA);
 		add$3(_worldPos, _posA, _transformedTranslation);
 		multiply$1(_worldRot, _quatA, child.quaternion);
 		const childScale = transformScale(_childScale$1, child.quaternion, scaleAX, scaleAY, scaleAZ);
-		const fn = collisionDispatch.collideFns.get(child.shape.type)?.get(shapeB.type);
-		if (fn) fn(collector, settings, child.shape, _subShapeIdBuilder.value, _subShapeIdBuilder.currentBit, _worldPos[0], _worldPos[1], _worldPos[2], _worldRot[0], _worldRot[1], _worldRot[2], _worldRot[3], childScale[0], childScale[1], childScale[2], shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ);
+		placements[0] = _subShapeIdBuilder.value;
+		placements[1] = _subShapeIdBuilder.currentBit;
+		placements[2] = _worldPos[0];
+		placements[3] = _worldPos[1];
+		placements[4] = _worldPos[2];
+		placements[5] = _worldRot[0];
+		placements[6] = _worldRot[1];
+		placements[7] = _worldRot[2];
+		placements[8] = _worldRot[3];
+		placements[9] = childScale[0];
+		placements[10] = childScale[1];
+		placements[11] = childScale[2];
+		placements[12] = subShapeIdB;
+		placements[13] = subShapeIdBitsB;
+		placements[14] = posBX;
+		placements[15] = posBY;
+		placements[16] = posBZ;
+		placements[17] = quatBX;
+		placements[18] = quatBY;
+		placements[19] = quatBZ;
+		placements[20] = quatBW;
+		placements[21] = scaleBX;
+		placements[22] = scaleBY;
+		placements[23] = scaleBZ;
+		collidePlaced(collector, settings, child.shape, shapeB, placements);
 	}
 }
-function collideShapeVsCompound(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+const collideCompoundVsShape = /* @__PURE__ */ placedCollideFn(collideCompoundVsShapePlaced);
+function collideShapeVsCompoundPlaced(collector, settings, shapeA, shapeB, placements) {
+	const subShapeIdA = placements[0], subShapeIdBitsA = placements[1];
+	const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+	const quatAX = placements[5], quatAY = placements[6], quatAZ = placements[7], quatAW = placements[8];
+	const scaleAX = placements[9], scaleAY = placements[10], scaleAZ = placements[11];
+	const subShapeIdB = placements[12], subShapeIdBitsB = placements[13];
+	const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+	const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+	const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
 	const compound = shapeB;
 	const queryBounds = _queryBounds;
-	boundsInCompoundSpace(queryBounds, shapeA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ, settings.maxSeparationDistance);
+	placedBoundsInCompoundSpace(queryBounds, shapeA, placements, 0, 12, settings);
 	const queryMinX = queryBounds[0];
 	const queryMinY = queryBounds[1];
 	const queryMinZ = queryBounds[2];
@@ -25298,17 +25758,48 @@ function collideShapeVsCompound(collector, settings, shapeA, subShapeIdA, subSha
 		_subShapeIdBuilder.value = subShapeIdB;
 		_subShapeIdBuilder.currentBit = subShapeIdBitsB;
 		pushIndex(_subShapeIdBuilder, _subShapeIdBuilder, childIndex, compound.children.length);
-		set$7(_posB, posBX, posBY, posBZ);
-		set$4(_quatB, quatBX, quatBY, quatBZ, quatBW);
-		set$7(_transformedTranslation, child.position[0] * scaleBX, child.position[1] * scaleBY, child.position[2] * scaleBZ);
+		_posB[0] = posBX;
+		_posB[1] = posBY;
+		_posB[2] = posBZ;
+		_quatB[0] = quatBX;
+		_quatB[1] = quatBY;
+		_quatB[2] = quatBZ;
+		_quatB[3] = quatBW;
+		_transformedTranslation[0] = child.position[0] * scaleBX;
+		_transformedTranslation[1] = child.position[1] * scaleBY;
+		_transformedTranslation[2] = child.position[2] * scaleBZ;
 		transformQuat(_transformedTranslation, _transformedTranslation, _quatB);
 		add$3(_worldPos, _posB, _transformedTranslation);
 		multiply$1(_worldRot, _quatB, child.quaternion);
 		const childScale = transformScale(_childScale$1, child.quaternion, scaleBX, scaleBY, scaleBZ);
-		const fn = collisionDispatch.collideFns.get(shapeA.type)?.get(child.shape.type);
-		if (fn) fn(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, child.shape, _subShapeIdBuilder.value, _subShapeIdBuilder.currentBit, _worldPos[0], _worldPos[1], _worldPos[2], _worldRot[0], _worldRot[1], _worldRot[2], _worldRot[3], childScale[0], childScale[1], childScale[2]);
+		placements[0] = subShapeIdA;
+		placements[1] = subShapeIdBitsA;
+		placements[2] = posAX;
+		placements[3] = posAY;
+		placements[4] = posAZ;
+		placements[5] = quatAX;
+		placements[6] = quatAY;
+		placements[7] = quatAZ;
+		placements[8] = quatAW;
+		placements[9] = scaleAX;
+		placements[10] = scaleAY;
+		placements[11] = scaleAZ;
+		placements[12] = _subShapeIdBuilder.value;
+		placements[13] = _subShapeIdBuilder.currentBit;
+		placements[14] = _worldPos[0];
+		placements[15] = _worldPos[1];
+		placements[16] = _worldPos[2];
+		placements[17] = _worldRot[0];
+		placements[18] = _worldRot[1];
+		placements[19] = _worldRot[2];
+		placements[20] = _worldRot[3];
+		placements[21] = childScale[0];
+		placements[22] = childScale[1];
+		placements[23] = childScale[2];
+		collidePlaced(collector, settings, shapeA, child.shape, placements);
 	}
 }
+const collideShapeVsCompound = /* @__PURE__ */ placedCollideFn(collideShapeVsCompoundPlaced);
 const _subShapeIdBuilder = /* @__PURE__ */ builder();
 const _worldPos = /* @__PURE__ */ create$47();
 const _worldRot = /* @__PURE__ */ create$44();
@@ -27365,18 +27856,14 @@ function castRayVsOffsetCenterOfMass(collector, settings, originX, originY, orig
 function collidePointVsOffsetCenterOfMass(collector, settings, pointX, pointY, pointZ, shape, subShapeId, subShapeIdBits, posX, posY, posZ, quatX, quatY, quatZ, quatW, scaleX, scaleY, scaleZ) {
 	shapeDefs[shape.shape.type].collidePoint(collector, settings, pointX, pointY, pointZ, shape.shape, subShapeId, subShapeIdBits, posX, posY, posZ, quatX, quatY, quatZ, quatW, scaleX, scaleY, scaleZ);
 }
-function collideOffsetCenterOfMassVsShape(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
-	const offsetShape = shapeA;
-	const fn = collisionDispatch.collideFns.get(offsetShape.shape.type)?.get(shapeB.type);
-	if (!fn) return;
-	fn(collector, settings, offsetShape.shape, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ);
+function collideOffsetCenterOfMassVsShapePlaced(collector, settings, shapeA, shapeB, placements) {
+	collidePlaced(collector, settings, shapeA.shape, shapeB, placements);
 }
-function collideShapeVsOffsetCenterOfMass(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
-	const offsetShape = shapeB;
-	const fn = collisionDispatch.collideFns.get(shapeA.type)?.get(offsetShape.shape.type);
-	if (!fn) return;
-	fn(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, offsetShape.shape, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ);
+const collideOffsetCenterOfMassVsShape = /* @__PURE__ */ placedCollideFn(collideOffsetCenterOfMassVsShapePlaced);
+function collideShapeVsOffsetCenterOfMassPlaced(collector, settings, shapeA, shapeB, placements) {
+	collidePlaced(collector, settings, shapeA, shapeB.shape, placements);
 }
+const collideShapeVsOffsetCenterOfMass = /* @__PURE__ */ placedCollideFn(collideShapeVsOffsetCenterOfMassPlaced);
 function castOffsetCenterOfMassVsShape(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, dispAX, dispAY, dispAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
 	const offsetShape = shapeA;
 	const fn = collisionDispatch.castFns.get(offsetShape.shape.type)?.get(shapeB.type);
@@ -27653,21 +28140,18 @@ const _collideConvexVsPlane_posA = /* @__PURE__ */ create$47();
 const _collideConvexVsPlane_quatB = /* @__PURE__ */ create$44();
 const _collideConvexVsPlane_posB = /* @__PURE__ */ create$47();
 const _collideConvexVsPlane_combinedTransform = /* @__PURE__ */ create$41();
-const _collideConvexVsPlane_scaleVec = /* @__PURE__ */ create$47();
 const _collideConvexVsPlane_offsetByRadius = /* @__PURE__ */ create$47();
 const _collideConvexVsPlane_offsetByDistance = /* @__PURE__ */ create$47();
 const _collideConvexVsPlane_point1World = /* @__PURE__ */ create$47();
 const _collideConvexVsPlane_point2World = /* @__PURE__ */ create$47();
 const _collideConvexVsPlane_penetrationAxisWorld = /* @__PURE__ */ create$47();
-function collideConvexVsPlane(collector, settings, shapeA, subShapeIdA, _subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, _subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+function collideConvexVsPlanePlaced(collector, settings, shapeA, shapeB, placements) {
+	const subShapeIdA = placements[0];
+	const subShapeIdB = placements[12];
 	const convexShape = shapeA;
 	const planeShape = shapeB;
-	set$7(_collideConvexVsPlane_posA, posAX, posAY, posAZ);
-	set$4(_collideConvexVsPlane_quatA, quatAX, quatAY, quatAZ, quatAW);
-	set$7(_collideConvexVsPlane_scaleA, scaleAX, scaleAY, scaleAZ);
-	set$7(_collideConvexVsPlane_posB, posBX, posBY, posBZ);
-	set$4(_collideConvexVsPlane_quatB, quatBX, quatBY, quatBZ, quatBW);
-	set$7(_collideConvexVsPlane_scaleB, scaleBX, scaleBY, scaleBZ);
+	readPlacement(_collideConvexVsPlane_posA, _collideConvexVsPlane_quatA, _collideConvexVsPlane_scaleA, placements, 0);
+	readPlacement(_collideConvexVsPlane_posB, _collideConvexVsPlane_quatB, _collideConvexVsPlane_scaleB, placements, 12);
 	scalePlane(_collideConvexVsPlane_scaledPlane, planeShape.plane, _collideConvexVsPlane_scaleB);
 	fromRotationTranslation(_collideConvexVsPlane_planeToWorld, _collideConvexVsPlane_quatB, _collideConvexVsPlane_posB);
 	fromRotationTranslation(_collideConvexVsPlane_convexToWorld, _collideConvexVsPlane_quatA, _collideConvexVsPlane_posA);
@@ -27699,13 +28183,13 @@ function collideConvexVsPlane(collector, settings, shapeA, subShapeIdA, _subShap
 		_collideConvexVsPlane_hit.subShapeIdB = subShapeIdB;
 		_collideConvexVsPlane_hit.bodyIdB = collector.bodyIdB;
 		if (settings.collectFaces) {
-			set$7(_collideConvexVsPlane_scaleVec, scaleAX, scaleAY, scaleAZ);
-			getShapeSupportingFace(_collideConvexVsPlane_hit.faceA, shapeA, subShapeIdA, normal, _collideConvexVsPlane_convexToWorld, _collideConvexVsPlane_scaleVec);
+			getShapeSupportingFace(_collideConvexVsPlane_hit.faceA, shapeA, subShapeIdA, normal, _collideConvexVsPlane_convexToWorld, _collideConvexVsPlane_scaleA);
 			if (_collideConvexVsPlane_hit.faceA.numVertices > 0) getAdaptivePlaneSupportingFace(_collideConvexVsPlane_hit.faceB, convexShape, _collideConvexVsPlane_posA, _collideConvexVsPlane_scaledPlane, _collideConvexVsPlane_planeToWorld);
 		}
 		collector.addHit(_collideConvexVsPlane_hit);
 	} else collector.addMiss();
 }
+const collideConvexVsPlane = /* @__PURE__ */ placedCollideFn(collideConvexVsPlanePlaced);
 const _getAdaptivePlaneSupportingFace_worldPlane = /* @__PURE__ */ create$37();
 const _getAdaptivePlaneSupportingFace_center = /* @__PURE__ */ create$47();
 const _getAdaptivePlaneSupportingFace_perp1 = /* @__PURE__ */ create$47();
@@ -27962,24 +28446,30 @@ function collidePointVsScaled(collector, settings, pointX, pointY, pointZ, shape
 	const newScaleBZ = scaleBZ * shapeB.scale[2];
 	shapeDefs[shapeB.shape.type].collidePoint(collector, settings, pointX, pointY, pointZ, shapeB.shape, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, newScaleBX, newScaleBY, newScaleBZ);
 }
-function collideScaledVsShape(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+function collideScaledVsShapePlaced(collector, settings, shapeA, shapeB, placements) {
+	const scaleAX = placements[9], scaleAY = placements[10], scaleAZ = placements[11];
 	const scaled = shapeA;
 	const newScaleAX = scaleAX * scaled.scale[0];
 	const newScaleAY = scaleAY * scaled.scale[1];
 	const newScaleAZ = scaleAZ * scaled.scale[2];
-	const fn = collisionDispatch.collideFns.get(scaled.shape.type)?.get(shapeB.type);
-	if (!fn) return;
-	fn(collector, settings, scaled.shape, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, newScaleAX, newScaleAY, newScaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ);
+	placements[9] = newScaleAX;
+	placements[10] = newScaleAY;
+	placements[11] = newScaleAZ;
+	collidePlaced(collector, settings, scaled.shape, shapeB, placements);
 }
-function collideShapeVsScaled(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+const collideScaledVsShape = /* @__PURE__ */ placedCollideFn(collideScaledVsShapePlaced);
+function collideShapeVsScaledPlaced(collector, settings, shapeA, shapeB, placements) {
+	const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
 	const scaled = shapeB;
 	const newScaleBX = scaleBX * scaled.scale[0];
 	const newScaleBY = scaleBY * scaled.scale[1];
 	const newScaleBZ = scaleBZ * scaled.scale[2];
-	const fn = collisionDispatch.collideFns.get(shapeA.type)?.get(scaled.shape.type);
-	if (!fn) return;
-	fn(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, scaled.shape, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, newScaleBX, newScaleBY, newScaleBZ);
+	placements[21] = newScaleBX;
+	placements[22] = newScaleBY;
+	placements[23] = newScaleBZ;
+	collidePlaced(collector, settings, shapeA, scaled.shape, placements);
 }
+const collideShapeVsScaled = /* @__PURE__ */ placedCollideFn(collideShapeVsScaledPlaced);
 function castScaledVsShape(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, dispAX, dispAY, dispAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
 	const scaled = shapeA;
 	const newScaleX = scaleAX * scaled.scale[0];
@@ -28112,7 +28602,13 @@ function collidePointVsSphere(collector, _settings, pointX, pointY, pointZ, shap
 	}
 }
 const _collideSphereVsSphere_hit = /* @__PURE__ */ createCollideShapeHit();
-function collideSphereVsSphere(collector, settings, shapeA, subShapeIdA, _subShapeIdBitsA, posAX, posAY, posAZ, _quatAX, _quatAY, _quatAZ, _quatAW, scaleAX, _scaleAY, _scaleAZ, shapeB, subShapeIdB, _subShapeIdBitsB, posBX, posBY, posBZ, _quatBX, _quatBY, _quatBZ, _quatBW, scaleBX, _scaleBY, _scaleBZ) {
+function collideSphereVsSpherePlaced(collector, settings, shapeA, shapeB, placements) {
+	const subShapeIdA = placements[0];
+	const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+	const scaleAX = placements[9];
+	const subShapeIdB = placements[12];
+	const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+	const scaleBX = placements[21];
 	const sphereA = shapeA;
 	const sphereB = shapeB;
 	const radiusA = sphereA.radius * Math.abs(scaleAX);
@@ -28156,6 +28652,7 @@ function collideSphereVsSphere(collector, settings, shapeA, subShapeIdA, _subSha
 	hit.faceB.numVertices = 0;
 	collector.addHit(hit);
 }
+const collideSphereVsSphere = /* @__PURE__ */ placedCollideFn(collideSphereVsSpherePlaced);
 //#endregion
 //#region src/shapes/utils/static-compound-bvh.ts
 var static_compound_bvh_exports = /* @__PURE__ */ __exportAll({
@@ -28811,18 +29308,38 @@ const _collideStaticCompoundVsShape_localPosB = /* @__PURE__ */ create$47();
 const _collideStaticCompoundVsShape_localQuatB = /* @__PURE__ */ create$44();
 const _collideStaticCompoundVsShape_scaleB = /* @__PURE__ */ create$47();
 let _collideStaticCompoundVsShape_stackTop = 0;
-function collideStaticCompoundVsShape(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+function collideStaticCompoundVsShapePlaced(collector, settings, shapeA, shapeB, placements) {
+	const subShapeIdA = placements[0], subShapeIdBitsA = placements[1];
+	const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+	const quatAX = placements[5], quatAY = placements[6], quatAZ = placements[7], quatAW = placements[8];
+	const scaleAX = placements[9], scaleAY = placements[10], scaleAZ = placements[11];
+	const subShapeIdB = placements[12], subShapeIdBitsB = placements[13];
+	const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+	const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+	const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
 	const compound = shapeA;
 	const buffer = compound.bvh.buffer;
 	if (buffer.length === 0) return;
-	set$7(_collideStaticCompoundVsShape_posA, posAX, posAY, posAZ);
-	set$4(_collideStaticCompoundVsShape_quatA, quatAX, quatAY, quatAZ, quatAW);
+	_collideStaticCompoundVsShape_posA[0] = posAX;
+	_collideStaticCompoundVsShape_posA[1] = posAY;
+	_collideStaticCompoundVsShape_posA[2] = posAZ;
+	_collideStaticCompoundVsShape_quatA[0] = quatAX;
+	_collideStaticCompoundVsShape_quatA[1] = quatAY;
+	_collideStaticCompoundVsShape_quatA[2] = quatAZ;
+	_collideStaticCompoundVsShape_quatA[3] = quatAW;
 	conjugate(_collideStaticCompoundVsShape_invQuatA, _collideStaticCompoundVsShape_quatA);
-	set$7(_collideStaticCompoundVsShape_localPosB, posBX - posAX, posBY - posAY, posBZ - posAZ);
+	_collideStaticCompoundVsShape_localPosB[0] = posBX - posAX;
+	_collideStaticCompoundVsShape_localPosB[1] = posBY - posAY;
+	_collideStaticCompoundVsShape_localPosB[2] = posBZ - posAZ;
 	transformQuat(_collideStaticCompoundVsShape_localPosB, _collideStaticCompoundVsShape_localPosB, _collideStaticCompoundVsShape_invQuatA);
-	set$4(_collideStaticCompoundVsShape_localQuatB, quatBX, quatBY, quatBZ, quatBW);
+	_collideStaticCompoundVsShape_localQuatB[0] = quatBX;
+	_collideStaticCompoundVsShape_localQuatB[1] = quatBY;
+	_collideStaticCompoundVsShape_localQuatB[2] = quatBZ;
+	_collideStaticCompoundVsShape_localQuatB[3] = quatBW;
 	multiply$1(_collideStaticCompoundVsShape_localQuatB, _collideStaticCompoundVsShape_invQuatA, _collideStaticCompoundVsShape_localQuatB);
-	set$7(_collideStaticCompoundVsShape_scaleB, scaleBX, scaleBY, scaleBZ);
+	_collideStaticCompoundVsShape_scaleB[0] = scaleBX;
+	_collideStaticCompoundVsShape_scaleB[1] = scaleBY;
+	_collideStaticCompoundVsShape_scaleB[2] = scaleBZ;
 	const queryBounds = _collideStaticCompoundVsShape_queryBounds;
 	fromRotationTranslationScale(_collideStaticCompoundVsShape_aabbTransform, _collideStaticCompoundVsShape_localQuatB, _collideStaticCompoundVsShape_localPosB, _collideStaticCompoundVsShape_scaleB);
 	transformMat4(queryBounds, shapeB.aabb, _collideStaticCompoundVsShape_aabbTransform);
@@ -28845,7 +29362,7 @@ function collideStaticCompoundVsShape(collector, settings, shapeA, subShapeIdA, 
 	while (stackSize > stackBase) {
 		if (collector.shouldEarlyOut()) break;
 		const nodeOffset = _collideStaticCompoundVsShape_stackNodes[--stackSize];
-		if (!nodeIntersectsBox(buffer, nodeOffset, queryMinX, queryMinY, queryMinZ, queryMaxX, queryMaxY, queryMaxZ)) continue;
+		if (!nodeIntersectsBox3(buffer, nodeOffset, queryBounds)) continue;
 		if (nodeIsLeaf(buffer, nodeOffset)) {
 			const childStart = nodeChildStart(buffer, nodeOffset);
 			const childCount = nodeChildCount(buffer, nodeOffset);
@@ -28857,17 +29374,53 @@ function collideStaticCompoundVsShape(collector, settings, shapeA, subShapeIdA, 
 				_collideStaticCompoundVsShape_subShapeIdBuilder.value = subShapeIdA;
 				_collideStaticCompoundVsShape_subShapeIdBuilder.currentBit = subShapeIdBitsA;
 				pushIndex(_collideStaticCompoundVsShape_subShapeIdBuilder, _collideStaticCompoundVsShape_subShapeIdBuilder, childIndex, compound.children.length);
-				set$7(_collideStaticCompoundVsShape_posA, posAX, posAY, posAZ);
-				set$4(_collideStaticCompoundVsShape_quatA, quatAX, quatAY, quatAZ, quatAW);
-				set$7(_collideStaticCompoundVsShape_transformedTranslation, child.position[0] * scaleAX, child.position[1] * scaleAY, child.position[2] * scaleAZ);
+				_collideStaticCompoundVsShape_posA[0] = posAX;
+				_collideStaticCompoundVsShape_posA[1] = posAY;
+				_collideStaticCompoundVsShape_posA[2] = posAZ;
+				_collideStaticCompoundVsShape_quatA[0] = quatAX;
+				_collideStaticCompoundVsShape_quatA[1] = quatAY;
+				_collideStaticCompoundVsShape_quatA[2] = quatAZ;
+				_collideStaticCompoundVsShape_quatA[3] = quatAW;
+				_collideStaticCompoundVsShape_transformedTranslation[0] = child.position[0] * scaleAX;
+				_collideStaticCompoundVsShape_transformedTranslation[1] = child.position[1] * scaleAY;
+				_collideStaticCompoundVsShape_transformedTranslation[2] = child.position[2] * scaleAZ;
 				transformQuat(_collideStaticCompoundVsShape_transformedTranslation, _collideStaticCompoundVsShape_transformedTranslation, _collideStaticCompoundVsShape_quatA);
 				add$3(_collideStaticCompoundVsShape_worldPos, _collideStaticCompoundVsShape_posA, _collideStaticCompoundVsShape_transformedTranslation);
 				multiply$1(_collideStaticCompoundVsShape_worldRot, _collideStaticCompoundVsShape_quatA, child.quaternion);
 				const childScale = transformScale(_childScale, child.quaternion, scaleAX, scaleAY, scaleAZ);
-				const fn = collisionDispatch.collideFns.get(child.shape.type)?.get(shapeB.type);
-				if (fn) fn(collector, settings, child.shape, _collideStaticCompoundVsShape_subShapeIdBuilder.value, _collideStaticCompoundVsShape_subShapeIdBuilder.currentBit, _collideStaticCompoundVsShape_worldPos[0], _collideStaticCompoundVsShape_worldPos[1], _collideStaticCompoundVsShape_worldPos[2], _collideStaticCompoundVsShape_worldRot[0], _collideStaticCompoundVsShape_worldRot[1], _collideStaticCompoundVsShape_worldRot[2], _collideStaticCompoundVsShape_worldRot[3], childScale[0], childScale[1], childScale[2], shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ);
+				placements[0] = _collideStaticCompoundVsShape_subShapeIdBuilder.value;
+				placements[1] = _collideStaticCompoundVsShape_subShapeIdBuilder.currentBit;
+				placements[2] = _collideStaticCompoundVsShape_worldPos[0];
+				placements[3] = _collideStaticCompoundVsShape_worldPos[1];
+				placements[4] = _collideStaticCompoundVsShape_worldPos[2];
+				placements[5] = _collideStaticCompoundVsShape_worldRot[0];
+				placements[6] = _collideStaticCompoundVsShape_worldRot[1];
+				placements[7] = _collideStaticCompoundVsShape_worldRot[2];
+				placements[8] = _collideStaticCompoundVsShape_worldRot[3];
+				placements[9] = childScale[0];
+				placements[10] = childScale[1];
+				placements[11] = childScale[2];
+				placements[12] = subShapeIdB;
+				placements[13] = subShapeIdBitsB;
+				placements[14] = posBX;
+				placements[15] = posBY;
+				placements[16] = posBZ;
+				placements[17] = quatBX;
+				placements[18] = quatBY;
+				placements[19] = quatBZ;
+				placements[20] = quatBW;
+				placements[21] = scaleBX;
+				placements[22] = scaleBY;
+				placements[23] = scaleBZ;
+				collidePlaced(collector, settings, child.shape, shapeB, placements);
 			}
 			_collideStaticCompoundVsShape_stackTop = stackBase;
+			queryBounds[0] = queryMinX;
+			queryBounds[1] = queryMinY;
+			queryBounds[2] = queryMinZ;
+			queryBounds[3] = queryMaxX;
+			queryBounds[4] = queryMaxY;
+			queryBounds[5] = queryMaxZ;
 		} else {
 			const leftOffset = nodeLeft(nodeOffset);
 			const rightOffset = nodeRight(buffer, nodeOffset);
@@ -28876,6 +29429,7 @@ function collideStaticCompoundVsShape(collector, settings, shapeA, subShapeIdA, 
 		}
 	}
 }
+const collideStaticCompoundVsShape = /* @__PURE__ */ placedCollideFn(collideStaticCompoundVsShapePlaced);
 const _collideShapeVsStaticCompound_stackNodes = [];
 const _collideShapeVsStaticCompound_subShapeIdBuilder = /* @__PURE__ */ builder();
 const _collideShapeVsStaticCompound_posB = /* @__PURE__ */ create$47();
@@ -28890,18 +29444,38 @@ const _collideShapeVsStaticCompound_localQuatA = /* @__PURE__ */ create$44();
 const _collideShapeVsStaticCompound_aabbTransform = /* @__PURE__ */ create$41();
 const _collideShapeVsStaticCompound_scaleA = /* @__PURE__ */ create$47();
 let _collideShapeVsStaticCompound_stackTop = 0;
-function collideShapeVsStaticCompound(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+function collideShapeVsStaticCompoundPlaced(collector, settings, shapeA, shapeB, placements) {
+	const subShapeIdA = placements[0], subShapeIdBitsA = placements[1];
+	const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+	const quatAX = placements[5], quatAY = placements[6], quatAZ = placements[7], quatAW = placements[8];
+	const scaleAX = placements[9], scaleAY = placements[10], scaleAZ = placements[11];
+	const subShapeIdB = placements[12], subShapeIdBitsB = placements[13];
+	const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+	const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+	const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
 	const compound = shapeB;
 	const buffer = compound.bvh.buffer;
 	if (buffer.length === 0) return;
-	set$7(_collideShapeVsStaticCompound_posB, posBX, posBY, posBZ);
-	set$4(_collideShapeVsStaticCompound_quatB, quatBX, quatBY, quatBZ, quatBW);
+	_collideShapeVsStaticCompound_posB[0] = posBX;
+	_collideShapeVsStaticCompound_posB[1] = posBY;
+	_collideShapeVsStaticCompound_posB[2] = posBZ;
+	_collideShapeVsStaticCompound_quatB[0] = quatBX;
+	_collideShapeVsStaticCompound_quatB[1] = quatBY;
+	_collideShapeVsStaticCompound_quatB[2] = quatBZ;
+	_collideShapeVsStaticCompound_quatB[3] = quatBW;
 	conjugate(_collideShapeVsStaticCompound_invQuatB, _collideShapeVsStaticCompound_quatB);
-	set$7(_collideShapeVsStaticCompound_localPosA, posAX - posBX, posAY - posBY, posAZ - posBZ);
+	_collideShapeVsStaticCompound_localPosA[0] = posAX - posBX;
+	_collideShapeVsStaticCompound_localPosA[1] = posAY - posBY;
+	_collideShapeVsStaticCompound_localPosA[2] = posAZ - posBZ;
 	transformQuat(_collideShapeVsStaticCompound_localPosA, _collideShapeVsStaticCompound_localPosA, _collideShapeVsStaticCompound_invQuatB);
-	set$4(_collideShapeVsStaticCompound_localQuatA, quatAX, quatAY, quatAZ, quatAW);
+	_collideShapeVsStaticCompound_localQuatA[0] = quatAX;
+	_collideShapeVsStaticCompound_localQuatA[1] = quatAY;
+	_collideShapeVsStaticCompound_localQuatA[2] = quatAZ;
+	_collideShapeVsStaticCompound_localQuatA[3] = quatAW;
 	multiply$1(_collideShapeVsStaticCompound_localQuatA, _collideShapeVsStaticCompound_invQuatB, _collideShapeVsStaticCompound_localQuatA);
-	set$7(_collideShapeVsStaticCompound_scaleA, scaleAX, scaleAY, scaleAZ);
+	_collideShapeVsStaticCompound_scaleA[0] = scaleAX;
+	_collideShapeVsStaticCompound_scaleA[1] = scaleAY;
+	_collideShapeVsStaticCompound_scaleA[2] = scaleAZ;
 	const queryBounds = _collideShapeVsStaticCompound_queryBounds;
 	const aabbMatrix = fromRotationTranslationScale(_collideShapeVsStaticCompound_aabbTransform, _collideShapeVsStaticCompound_localQuatA, _collideShapeVsStaticCompound_localPosA, _collideShapeVsStaticCompound_scaleA);
 	transformMat4(queryBounds, shapeA.aabb, aabbMatrix);
@@ -28924,7 +29498,7 @@ function collideShapeVsStaticCompound(collector, settings, shapeA, subShapeIdA, 
 	while (stackSize > stackBase) {
 		if (collector.shouldEarlyOut()) break;
 		const nodeOffset = _collideShapeVsStaticCompound_stackNodes[--stackSize];
-		if (!nodeIntersectsBox(buffer, nodeOffset, queryMinX, queryMinY, queryMinZ, queryMaxX, queryMaxY, queryMaxZ)) continue;
+		if (!nodeIntersectsBox3(buffer, nodeOffset, queryBounds)) continue;
 		if (nodeIsLeaf(buffer, nodeOffset)) {
 			const childStart = nodeChildStart(buffer, nodeOffset);
 			const childCount = nodeChildCount(buffer, nodeOffset);
@@ -28936,17 +29510,53 @@ function collideShapeVsStaticCompound(collector, settings, shapeA, subShapeIdA, 
 				_collideShapeVsStaticCompound_subShapeIdBuilder.value = subShapeIdB;
 				_collideShapeVsStaticCompound_subShapeIdBuilder.currentBit = subShapeIdBitsB;
 				pushIndex(_collideShapeVsStaticCompound_subShapeIdBuilder, _collideShapeVsStaticCompound_subShapeIdBuilder, childIndex, compound.children.length);
-				set$7(_collideShapeVsStaticCompound_posB, posBX, posBY, posBZ);
-				set$4(_collideShapeVsStaticCompound_quatB, quatBX, quatBY, quatBZ, quatBW);
-				set$7(_collideShapeVsStaticCompound_transformedTranslation, child.position[0] * scaleBX, child.position[1] * scaleBY, child.position[2] * scaleBZ);
+				_collideShapeVsStaticCompound_posB[0] = posBX;
+				_collideShapeVsStaticCompound_posB[1] = posBY;
+				_collideShapeVsStaticCompound_posB[2] = posBZ;
+				_collideShapeVsStaticCompound_quatB[0] = quatBX;
+				_collideShapeVsStaticCompound_quatB[1] = quatBY;
+				_collideShapeVsStaticCompound_quatB[2] = quatBZ;
+				_collideShapeVsStaticCompound_quatB[3] = quatBW;
+				_collideShapeVsStaticCompound_transformedTranslation[0] = child.position[0] * scaleBX;
+				_collideShapeVsStaticCompound_transformedTranslation[1] = child.position[1] * scaleBY;
+				_collideShapeVsStaticCompound_transformedTranslation[2] = child.position[2] * scaleBZ;
 				transformQuat(_collideShapeVsStaticCompound_transformedTranslation, _collideShapeVsStaticCompound_transformedTranslation, _collideShapeVsStaticCompound_quatB);
 				add$3(_collideShapeVsStaticCompound_worldPos, _collideShapeVsStaticCompound_posB, _collideShapeVsStaticCompound_transformedTranslation);
 				multiply$1(_collideShapeVsStaticCompound_worldRot, _collideShapeVsStaticCompound_quatB, child.quaternion);
 				const childScale = transformScale(_childScale, child.quaternion, scaleBX, scaleBY, scaleBZ);
-				const fn = collisionDispatch.collideFns.get(shapeA.type)?.get(child.shape.type);
-				if (fn) fn(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, child.shape, _collideShapeVsStaticCompound_subShapeIdBuilder.value, _collideShapeVsStaticCompound_subShapeIdBuilder.currentBit, _collideShapeVsStaticCompound_worldPos[0], _collideShapeVsStaticCompound_worldPos[1], _collideShapeVsStaticCompound_worldPos[2], _collideShapeVsStaticCompound_worldRot[0], _collideShapeVsStaticCompound_worldRot[1], _collideShapeVsStaticCompound_worldRot[2], _collideShapeVsStaticCompound_worldRot[3], childScale[0], childScale[1], childScale[2]);
+				placements[0] = subShapeIdA;
+				placements[1] = subShapeIdBitsA;
+				placements[2] = posAX;
+				placements[3] = posAY;
+				placements[4] = posAZ;
+				placements[5] = quatAX;
+				placements[6] = quatAY;
+				placements[7] = quatAZ;
+				placements[8] = quatAW;
+				placements[9] = scaleAX;
+				placements[10] = scaleAY;
+				placements[11] = scaleAZ;
+				placements[12] = _collideShapeVsStaticCompound_subShapeIdBuilder.value;
+				placements[13] = _collideShapeVsStaticCompound_subShapeIdBuilder.currentBit;
+				placements[14] = _collideShapeVsStaticCompound_worldPos[0];
+				placements[15] = _collideShapeVsStaticCompound_worldPos[1];
+				placements[16] = _collideShapeVsStaticCompound_worldPos[2];
+				placements[17] = _collideShapeVsStaticCompound_worldRot[0];
+				placements[18] = _collideShapeVsStaticCompound_worldRot[1];
+				placements[19] = _collideShapeVsStaticCompound_worldRot[2];
+				placements[20] = _collideShapeVsStaticCompound_worldRot[3];
+				placements[21] = childScale[0];
+				placements[22] = childScale[1];
+				placements[23] = childScale[2];
+				collidePlaced(collector, settings, shapeA, child.shape, placements);
 			}
 			_collideShapeVsStaticCompound_stackTop = stackBase;
+			queryBounds[0] = queryMinX;
+			queryBounds[1] = queryMinY;
+			queryBounds[2] = queryMinZ;
+			queryBounds[3] = queryMaxX;
+			queryBounds[4] = queryMaxY;
+			queryBounds[5] = queryMaxZ;
 		} else {
 			const leftOffset = nodeLeft(nodeOffset);
 			const rightOffset = nodeRight(buffer, nodeOffset);
@@ -28955,6 +29565,7 @@ function collideShapeVsStaticCompound(collector, settings, shapeA, subShapeIdA, 
 		}
 	}
 }
+const collideShapeVsStaticCompound = /* @__PURE__ */ placedCollideFn(collideShapeVsStaticCompoundPlaced);
 const _castStaticCompoundVsShape_stackNodes = [];
 const _castStaticCompoundVsShape_subShapeIdBuilder = /* @__PURE__ */ builder();
 const _castStaticCompoundVsShape_posA = /* @__PURE__ */ create$47();
@@ -29359,37 +29970,75 @@ const _collideTransformedVsShape_quatA = /* @__PURE__ */ create$44();
 const _collideTransformedVsShape_transformedTranslation = /* @__PURE__ */ create$47();
 const _collideTransformedVsShape_worldPos = /* @__PURE__ */ create$47();
 const _collideTransformedVsShape_worldRot = /* @__PURE__ */ create$44();
-function collideTransformedVsShape(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+function collideTransformedVsShapePlaced(collector, settings, shapeA, shapeB, placements) {
+	const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+	const quatAX = placements[5], quatAY = placements[6], quatAZ = placements[7], quatAW = placements[8];
+	const scaleAX = placements[9], scaleAY = placements[10], scaleAZ = placements[11];
 	const transformed = shapeA;
-	set$7(_collideTransformedVsShape_posA, posAX, posAY, posAZ);
-	set$4(_collideTransformedVsShape_quatA, quatAX, quatAY, quatAZ, quatAW);
-	set$7(_collideTransformedVsShape_transformedTranslation, transformed.position[0] * scaleAX, transformed.position[1] * scaleAY, transformed.position[2] * scaleAZ);
+	_collideTransformedVsShape_posA[0] = posAX;
+	_collideTransformedVsShape_posA[1] = posAY;
+	_collideTransformedVsShape_posA[2] = posAZ;
+	_collideTransformedVsShape_quatA[0] = quatAX;
+	_collideTransformedVsShape_quatA[1] = quatAY;
+	_collideTransformedVsShape_quatA[2] = quatAZ;
+	_collideTransformedVsShape_quatA[3] = quatAW;
+	_collideTransformedVsShape_transformedTranslation[0] = transformed.position[0] * scaleAX;
+	_collideTransformedVsShape_transformedTranslation[1] = transformed.position[1] * scaleAY;
+	_collideTransformedVsShape_transformedTranslation[2] = transformed.position[2] * scaleAZ;
 	transformQuat(_collideTransformedVsShape_transformedTranslation, _collideTransformedVsShape_transformedTranslation, _collideTransformedVsShape_quatA);
 	add$3(_collideTransformedVsShape_worldPos, _collideTransformedVsShape_posA, _collideTransformedVsShape_transformedTranslation);
 	multiply$1(_collideTransformedVsShape_worldRot, _collideTransformedVsShape_quatA, transformed.quaternion);
 	const innerScale = transformScale(_innerScale, transformed.quaternion, scaleAX, scaleAY, scaleAZ);
-	const fn = collisionDispatch.collideFns.get(transformed.shape.type)?.get(shapeB.type);
-	if (!fn) return;
-	fn(collector, settings, transformed.shape, subShapeIdA, subShapeIdBitsA, _collideTransformedVsShape_worldPos[0], _collideTransformedVsShape_worldPos[1], _collideTransformedVsShape_worldPos[2], _collideTransformedVsShape_worldRot[0], _collideTransformedVsShape_worldRot[1], _collideTransformedVsShape_worldRot[2], _collideTransformedVsShape_worldRot[3], innerScale[0], innerScale[1], innerScale[2], shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ);
+	placements[2] = _collideTransformedVsShape_worldPos[0];
+	placements[3] = _collideTransformedVsShape_worldPos[1];
+	placements[4] = _collideTransformedVsShape_worldPos[2];
+	placements[5] = _collideTransformedVsShape_worldRot[0];
+	placements[6] = _collideTransformedVsShape_worldRot[1];
+	placements[7] = _collideTransformedVsShape_worldRot[2];
+	placements[8] = _collideTransformedVsShape_worldRot[3];
+	placements[9] = innerScale[0];
+	placements[10] = innerScale[1];
+	placements[11] = innerScale[2];
+	collidePlaced(collector, settings, transformed.shape, shapeB, placements);
 }
+const collideTransformedVsShape = /* @__PURE__ */ placedCollideFn(collideTransformedVsShapePlaced);
 const _collideShapeVsTransformed_posB = /* @__PURE__ */ create$47();
 const _collideShapeVsTransformed_quatB = /* @__PURE__ */ create$44();
 const _collideShapeVsTransformed_transformedTranslation = /* @__PURE__ */ create$47();
 const _collideShapeVsTransformed_worldPos = /* @__PURE__ */ create$47();
 const _collideShapeVsTransformed_worldRot = /* @__PURE__ */ create$44();
-function collideShapeVsTransformed(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+function collideShapeVsTransformedPlaced(collector, settings, shapeA, shapeB, placements) {
+	const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+	const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+	const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
 	const transformed = shapeB;
-	set$7(_collideShapeVsTransformed_posB, posBX, posBY, posBZ);
-	set$4(_collideShapeVsTransformed_quatB, quatBX, quatBY, quatBZ, quatBW);
-	set$7(_collideShapeVsTransformed_transformedTranslation, transformed.position[0] * scaleBX, transformed.position[1] * scaleBY, transformed.position[2] * scaleBZ);
+	_collideShapeVsTransformed_posB[0] = posBX;
+	_collideShapeVsTransformed_posB[1] = posBY;
+	_collideShapeVsTransformed_posB[2] = posBZ;
+	_collideShapeVsTransformed_quatB[0] = quatBX;
+	_collideShapeVsTransformed_quatB[1] = quatBY;
+	_collideShapeVsTransformed_quatB[2] = quatBZ;
+	_collideShapeVsTransformed_quatB[3] = quatBW;
+	_collideShapeVsTransformed_transformedTranslation[0] = transformed.position[0] * scaleBX;
+	_collideShapeVsTransformed_transformedTranslation[1] = transformed.position[1] * scaleBY;
+	_collideShapeVsTransformed_transformedTranslation[2] = transformed.position[2] * scaleBZ;
 	transformQuat(_collideShapeVsTransformed_transformedTranslation, _collideShapeVsTransformed_transformedTranslation, _collideShapeVsTransformed_quatB);
 	add$3(_collideShapeVsTransformed_worldPos, _collideShapeVsTransformed_posB, _collideShapeVsTransformed_transformedTranslation);
 	multiply$1(_collideShapeVsTransformed_worldRot, _collideShapeVsTransformed_quatB, transformed.quaternion);
 	const innerScale = transformScale(_innerScale, transformed.quaternion, scaleBX, scaleBY, scaleBZ);
-	const fn = collisionDispatch.collideFns.get(shapeA.type)?.get(transformed.shape.type);
-	if (!fn) return;
-	fn(collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, transformed.shape, subShapeIdB, subShapeIdBitsB, _collideShapeVsTransformed_worldPos[0], _collideShapeVsTransformed_worldPos[1], _collideShapeVsTransformed_worldPos[2], _collideShapeVsTransformed_worldRot[0], _collideShapeVsTransformed_worldRot[1], _collideShapeVsTransformed_worldRot[2], _collideShapeVsTransformed_worldRot[3], innerScale[0], innerScale[1], innerScale[2]);
+	placements[14] = _collideShapeVsTransformed_worldPos[0];
+	placements[15] = _collideShapeVsTransformed_worldPos[1];
+	placements[16] = _collideShapeVsTransformed_worldPos[2];
+	placements[17] = _collideShapeVsTransformed_worldRot[0];
+	placements[18] = _collideShapeVsTransformed_worldRot[1];
+	placements[19] = _collideShapeVsTransformed_worldRot[2];
+	placements[20] = _collideShapeVsTransformed_worldRot[3];
+	placements[21] = innerScale[0];
+	placements[22] = innerScale[1];
+	placements[23] = innerScale[2];
+	collidePlaced(collector, settings, shapeA, transformed.shape, placements);
 }
+const collideShapeVsTransformed = /* @__PURE__ */ placedCollideFn(collideShapeVsTransformedPlaced);
 const _castTransformedVsShape_castDecorated_temp = /* @__PURE__ */ create$47();
 const _castTransformedVsShape_worldPos = /* @__PURE__ */ create$47();
 const _castTransformedVsShape_worldRot = /* @__PURE__ */ create$44();
@@ -29545,10 +30194,34 @@ function init$1() {
 		bodyLinks: [],
 		bodyIslands: [],
 		contactLinks: [],
+		numContactLinks: 0,
 		constraintLinks: [],
 		constraintIds: [],
-		islands: []
+		numConstraintLinks: 0,
+		islands: [],
+		pool: [],
+		sizePlaces: []
 	};
+}
+function createIsland() {
+	return {
+		index: -1,
+		bodyIndices: [],
+		contactIndices: [],
+		constraintIds: [],
+		numBodies: 0,
+		numContacts: 0,
+		numConstraints: 0,
+		numVelocitySteps: 0,
+		numPositionSteps: 0
+	};
+}
+/**
+* cut a list to the entries written this step. the lists are written from index 0 and cut once at the end, as emptying one
+* first would drop its storage and grow it anew every step
+*/
+function truncate(list, length) {
+	if (list.length > length) list.length = length;
 }
 /** initialize island builder with active bodies (dynamic + kinematic), each active body starts as its own island */
 /**
@@ -29557,16 +30230,13 @@ function init$1() {
 */
 function prepare(state, bodies, numContactConstraints) {
 	const numActiveBodies = bodies.activeBodyCount;
-	state.bodyLinks.length = numActiveBodies;
-	state.bodyIslands.length = numActiveBodies;
-	state.contactLinks.length = numContactConstraints;
+	state.numContactLinks = numContactConstraints;
 	for (let i = 0; i < numContactConstraints; i++) state.contactLinks[i] = INACTIVE_BODY_INDEX;
 	for (let i = 0; i < numActiveBodies; i++) {
 		state.bodyLinks[i] = i;
 		state.bodyIslands[i] = 0;
 	}
-	state.constraintLinks.length = 0;
-	state.constraintIds.length = 0;
+	state.numConstraintLinks = 0;
 }
 /** get the lowest body index in an island chain, this follows the chain without path compression - compression happens in LinkBodies */
 function getLowestBodyIndex(state, bodyIndex) {
@@ -29609,8 +30279,9 @@ function linkContact(state, contactIndex, bodyA, bodyB) {
 */
 function linkConstraint(state, bodies, constraintId, bodyA, bodyB) {
 	if (bodyA.motionType === 2 && bodyB.motionType === 2) linkBodies(state, bodies, bodyA.activeIndex, bodyB.activeIndex);
-	state.constraintIds.push(constraintId);
-	state.constraintLinks.push(firstDynamic(bodyA, bodyB).activeIndex);
+	const link = state.numConstraintLinks++;
+	state.constraintIds[link] = constraintId;
+	state.constraintLinks[link] = firstDynamic(bodyA, bodyB).activeIndex;
 }
 /**
 * Link all contact constraints to islands.
@@ -29648,10 +30319,35 @@ function linkUserConstraints(state, constraintsState, bodies) {
 		}
 	}
 }
-/** compare islands by constraint count for sorting */
-function compareIslandSize(a, b) {
-	const numConstraintsA = a.contactIndices.length + a.constraintIds.length;
-	return b.contactIndices.length + b.constraintIds.length - numConstraintsA;
+/**
+* Order the first numIslands of the pool into state.islands by constraint count, largest first and build order within a size.
+* A counting sort: sizes are small integers, and it needs no comparisons and no temporary lists.
+*/
+function orderIslandsBySize(state, numIslands) {
+	const { pool, islands, sizePlaces } = state;
+	let maxSize = 0;
+	for (let i = 0; i < numIslands; i++) {
+		const island = pool[i];
+		const size = island.numContacts + island.numConstraints;
+		if (size > maxSize) maxSize = size;
+	}
+	for (let size = 0; size <= maxSize; size++) sizePlaces[size] = 0;
+	for (let i = 0; i < numIslands; i++) {
+		const island = pool[i];
+		sizePlaces[island.numContacts + island.numConstraints]++;
+	}
+	let place = 0;
+	for (let size = maxSize; size >= 0; size--) {
+		const count = sizePlaces[size];
+		sizePlaces[size] = place;
+		place += count;
+	}
+	for (let i = islands.length; i < numIslands; i++) islands.push(pool[i]);
+	for (let i = 0; i < numIslands; i++) {
+		const island = pool[i];
+		islands[sizePlaces[island.numContacts + island.numConstraints]++] = island;
+	}
+	if (islands.length > numIslands) islands.length = numIslands;
 }
 /**
 * Finalize islands and store grouped island data on builder.
@@ -29670,42 +30366,40 @@ function finalize(state, bodies, constraintsState, worldSettings) {
 			numIslands++;
 		}
 	}
-	const islands = state.islands;
+	const pool = state.pool;
 	for (let i = 0; i < numIslands; i++) {
-		const island = islands[i];
-		if (island === void 0) islands[i] = {
-			index: i,
-			bodyIndices: [],
-			contactIndices: [],
-			constraintIds: [],
-			numVelocitySteps: 0,
-			numPositionSteps: 0
-		};
-		else {
-			island.index = i;
-			island.bodyIndices.length = 0;
-			island.contactIndices.length = 0;
-			island.constraintIds.length = 0;
-			island.numVelocitySteps = 0;
-			island.numPositionSteps = 0;
-		}
+		if (i === pool.length) pool.push(createIsland());
+		const island = pool[i];
+		island.numBodies = 0;
+		island.numContacts = 0;
+		island.numConstraints = 0;
+		island.numVelocitySteps = 0;
+		island.numPositionSteps = 0;
 	}
-	islands.length = numIslands;
-	for (let activeIndex = 0; activeIndex < numActiveBodies; activeIndex++) islands[state.bodyIslands[activeIndex]].bodyIndices.push(activeIndex);
-	for (let contactIndex = 0; contactIndex < state.contactLinks.length; contactIndex++) {
+	for (let activeIndex = 0; activeIndex < numActiveBodies; activeIndex++) {
+		const island = pool[state.bodyIslands[activeIndex]];
+		island.bodyIndices[island.numBodies++] = activeIndex;
+	}
+	for (let contactIndex = 0; contactIndex < state.numContactLinks; contactIndex++) {
 		const activeBodyIndex = state.contactLinks[contactIndex];
 		if (activeBodyIndex >= INACTIVE_BODY_INDEX) continue;
-		islands[state.bodyIslands[activeBodyIndex]].contactIndices.push(contactIndex);
+		const island = pool[state.bodyIslands[activeBodyIndex]];
+		island.contactIndices[island.numContacts++] = contactIndex;
 	}
-	for (let activeConstraintIndex = 0; activeConstraintIndex < state.constraintIds.length; activeConstraintIndex++) {
+	for (let activeConstraintIndex = 0; activeConstraintIndex < state.numConstraintLinks; activeConstraintIndex++) {
 		const activeBodyIndex = state.constraintLinks[activeConstraintIndex];
 		if (activeBodyIndex >= INACTIVE_BODY_INDEX) continue;
-		islands[state.bodyIslands[activeBodyIndex]].constraintIds.push(state.constraintIds[activeConstraintIndex]);
+		const island = pool[state.bodyIslands[activeBodyIndex]];
+		island.constraintIds[island.numConstraints++] = state.constraintIds[activeConstraintIndex];
 	}
-	islands.sort(compareIslandSize);
+	orderIslandsBySize(state, numIslands);
+	const islands = state.islands;
 	for (let i = 0; i < islands.length; i++) {
 		const island = islands[i];
 		island.index = i;
+		truncate(island.bodyIndices, island.numBodies);
+		truncate(island.contactIndices, island.numContacts);
+		truncate(island.constraintIds, island.numConstraints);
 		const bodyIndices = island.bodyIndices;
 		for (let bi = 0; bi < bodyIndices.length; bi++) bodies.pool[bodies.activeBodyIndices[bodyIndices[bi]]].islandIndex = i;
 	}
@@ -29750,9 +30444,8 @@ function finalize(state, bodies, constraintsState, worldSettings) {
 * of three over all active bodies (jolt: PhysicsSystem::CheckSleepAndUpdateBounds)
 */
 function finishIslandStep(island, world, deltaTime) {
-	const allowSleeping = world.settings.sleeping.allowSleeping;
-	const timeBeforeSleep = world.settings.sleeping.timeBeforeSleep;
-	const maxMovement = world.settings.sleeping.pointVelocitySleepThreshold * timeBeforeSleep;
+	const sleeping = world.settings.sleeping;
+	const allowSleeping = sleeping.allowSleeping;
 	let allCanSleep = allowSleeping;
 	const bodyIndices = island.bodyIndices;
 	for (let i = 0; i < bodyIndices.length; i++) {
@@ -29761,7 +30454,7 @@ function finishIslandStep(island, world, deltaTime) {
 		notifyBodyBoundsChanged(world, body);
 		clearForces(body);
 		if (allowSleeping && body.motionType === 2) {
-			if (!updateSleepState(body, deltaTime, maxMovement, timeBeforeSleep)) allCanSleep = false;
+			if (!updateSleepState(body, sleeping, deltaTime)) allCanSleep = false;
 		}
 	}
 	if (allCanSleep) for (let i = 0; i < bodyIndices.length; i++) {
@@ -29862,7 +30555,7 @@ function updateWorld(world, listener, timeStep) {
 		if (island.contactIndices.length === 0 && island.constraintIds.length === 0) continue;
 		for (let i = 0; i < island.numPositionSteps; i++) {
 			let appliedImpulse = false;
-			if (island.contactIndices.length > 0) appliedImpulse = solvePositionConstraintsForIsland(world.contactConstraints, world.bodies, island.contactIndices, world.settings.solver.penetrationSlop, world.settings.solver.baumgarteFactor, world.settings.solver.maxPenetrationDistance);
+			if (island.contactIndices.length > 0) appliedImpulse = solvePositionConstraintsForIsland(world.contactConstraints, world.bodies, island.contactIndices, world.settings.solver);
 			if (island.constraintIds.length > 0) appliedImpulse = solvePositionConstraintsForIsland$1(world.constraints, world.bodies, island.constraintIds, world.settings.solver.baumgarteFactor, timeStep) || appliedImpulse;
 			if (!appliedImpulse) break;
 		}
@@ -30187,15 +30880,15 @@ function narrowphase(world, bodyA, bodyB, listener, deltaTime, pairRecordIndex) 
 	collideSettings.maxSeparationDistance = bodyA.sensor || bodyB.sensor ? 0 : world.settings.narrowphase.speculativeContactDistance;
 	if (world.settings.narrowphase.useManifoldReduction && bodyA.useManifoldReduction && bodyB.useManifoldReduction) {
 		narrowphaseWithReductionCollector.setup(world, bodyA, bodyB, listener, deltaTime, pairRecordIndex);
-		if (bodyA.enhancedInternalEdgeRemoval || bodyB.enhancedInternalEdgeRemoval) collideShapeVsShapeWithInternalEdgeRemoval(narrowphaseWithReductionCollector, collideSettings, bodyA.shape, EMPTY_SUB_SHAPE_ID, 0, bodyA.position[0], bodyA.position[1], bodyA.position[2], bodyA.quaternion[0], bodyA.quaternion[1], bodyA.quaternion[2], bodyA.quaternion[3], 1, 1, 1, bodyB.shape, EMPTY_SUB_SHAPE_ID, 0, bodyB.position[0], bodyB.position[1], bodyB.position[2], bodyB.quaternion[0], bodyB.quaternion[1], bodyB.quaternion[2], bodyB.quaternion[3], 1, 1, 1);
-		else collideShapeVsShape(narrowphaseWithReductionCollector, collideSettings, bodyA.shape, EMPTY_SUB_SHAPE_ID, 0, bodyA.position[0], bodyA.position[1], bodyA.position[2], bodyA.quaternion[0], bodyA.quaternion[1], bodyA.quaternion[2], bodyA.quaternion[3], 1, 1, 1, bodyB.shape, EMPTY_SUB_SHAPE_ID, 0, bodyB.position[0], bodyB.position[1], bodyB.position[2], bodyB.quaternion[0], bodyB.quaternion[1], bodyB.quaternion[2], bodyB.quaternion[3], 1, 1, 1);
+		if (bodyA.enhancedInternalEdgeRemoval || bodyB.enhancedInternalEdgeRemoval) collidePlacedWithInternalEdgeRemoval(narrowphaseWithReductionCollector, collideSettings, bodyA.shape, bodyB.shape, placeBodies(bodyA, bodyB));
+		else collidePlaced(narrowphaseWithReductionCollector, collideSettings, bodyA.shape, bodyB.shape, placeBodies(bodyA, bodyB));
 		const constraintsCreated = narrowphaseWithReductionCollector.finalizeAndCreateConstraints();
 		narrowphaseWithReductionCollector.reset();
 		return constraintsCreated;
 	} else {
 		narrowphaseWithoutReductionCollector.setup(world, bodyA, bodyB, listener, deltaTime, pairRecordIndex);
-		if (bodyA.enhancedInternalEdgeRemoval || bodyB.enhancedInternalEdgeRemoval) collideShapeVsShapeWithInternalEdgeRemoval(narrowphaseWithoutReductionCollector, collideSettings, bodyA.shape, EMPTY_SUB_SHAPE_ID, 0, bodyA.position[0], bodyA.position[1], bodyA.position[2], bodyA.quaternion[0], bodyA.quaternion[1], bodyA.quaternion[2], bodyA.quaternion[3], 1, 1, 1, bodyB.shape, EMPTY_SUB_SHAPE_ID, 0, bodyB.position[0], bodyB.position[1], bodyB.position[2], bodyB.quaternion[0], bodyB.quaternion[1], bodyB.quaternion[2], bodyB.quaternion[3], 1, 1, 1);
-		else collideShapeVsShape(narrowphaseWithoutReductionCollector, collideSettings, bodyA.shape, EMPTY_SUB_SHAPE_ID, 0, bodyA.position[0], bodyA.position[1], bodyA.position[2], bodyA.quaternion[0], bodyA.quaternion[1], bodyA.quaternion[2], bodyA.quaternion[3], 1, 1, 1, bodyB.shape, EMPTY_SUB_SHAPE_ID, 0, bodyB.position[0], bodyB.position[1], bodyB.position[2], bodyB.quaternion[0], bodyB.quaternion[1], bodyB.quaternion[2], bodyB.quaternion[3], 1, 1, 1);
+		if (bodyA.enhancedInternalEdgeRemoval || bodyB.enhancedInternalEdgeRemoval) collidePlacedWithInternalEdgeRemoval(narrowphaseWithoutReductionCollector, collideSettings, bodyA.shape, bodyB.shape, placeBodies(bodyA, bodyB));
+		else collidePlaced(narrowphaseWithoutReductionCollector, collideSettings, bodyA.shape, bodyB.shape, placeBodies(bodyA, bodyB));
 		const constraintsCreated = narrowphaseWithoutReductionCollector.constraintsCreated;
 		narrowphaseWithoutReductionCollector.reset();
 		return constraintsCreated;

@@ -1,10 +1,10 @@
 import type { Vec3 } from 'math';
 import type { RigidBody } from '../body/rigid-body.js';
-import { type Shape } from '../shapes/shapes.js';
+import { type CollideShapeVsShapeFn, type Shape } from '../shapes/shapes.js';
 import type { CastRayCollector, CastRaySettings } from './cast-ray-vs-shape.js';
 import type { CastShapeCollector, CastShapeSettings } from './cast-shape-vs-shape.js';
 import type { CollidePointCollector, CollidePointSettings } from './collide-point-vs-shape.js';
-import { type CollideShapeCollector, type CollideShapeSettings } from './collide-shape-vs-shape.js';
+import type { CollideShapeCollector, CollideShapeSettings } from './collide-shape-vs-shape.js';
 export type { CastRayCollector, CastRayHit, CastRaySettings } from './cast-ray-vs-shape.js';
 export { CastRayStatus, copyCastRayHit, createAllCastRayCollector, createAnyCastRayCollector, createCastRayHit, createClosestCastRayCollector, createDefaultCastRaySettings, } from './cast-ray-vs-shape.js';
 /** casts a ray against a body where it stands. set collector.bodyIdB first. */
@@ -33,7 +33,7 @@ export declare function collideShapeVsShape(collector: CollideShapeCollector, se
  * use this for objects that need smooth sliding across multi-primitive surfaces
  * (e.g., character controllers, rolling objects on triangle meshes).
  */
-export declare function collideShapeVsShapeWithInternalEdgeRemoval(collector: CollideShapeCollector, settings: CollideShapeSettings, shapeA: Shape, subShapeIdA: number, subShapeIdBitsA: number, posAX: number, posAY: number, posAZ: number, quatAX: number, quatAY: number, quatAZ: number, quatAW: number, scaleAX: number, scaleAY: number, scaleAZ: number, shapeB: Shape, subShapeIdB: number, subShapeIdBitsB: number, posBX: number, posBY: number, posBZ: number, quatBX: number, quatBY: number, quatBZ: number, quatBW: number, scaleBX: number, scaleBY: number, scaleBZ: number): void;
+export declare const collideShapeVsShapeWithInternalEdgeRemoval: CollideShapeVsShapeFn;
 export type { CollidePointCollector, CollidePointHit, CollidePointSettings } from './collide-point-vs-shape.js';
 export { copyCollidePointHit, createAllCollidePointCollector, createAnyCollidePointCollector, createCollidePointHit, createDefaultCollidePointSettings, } from './collide-point-vs-shape.js';
 export declare function collidePointVsShape(collector: CollidePointCollector, settings: CollidePointSettings, pointX: number, pointY: number, pointZ: number, shapeB: Shape, subShapeIdB: number, subShapeIdBitsB: number, posBX: number, posBY: number, posBZ: number, quatBX: number, quatBY: number, quatBZ: number, quatBW: number, scaleBX: number, scaleBY: number, scaleBZ: number): void;
