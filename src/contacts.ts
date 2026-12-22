@@ -230,7 +230,8 @@ function resetCachedManifold(m: CachedManifold): void {
     m.frictionLambda2 = 0;
     m.angularFrictionLambda = 0;
     m.flags = CachedManifoldFlags.None;
-    for (const point of m.contactPoints) {
+    for (let i = 0; i < m.contactPoints.length; i++) {
+        const point = m.contactPoints[i];
         vec3.zero(point.position1);
         vec3.zero(point.position2);
         point.normalLambda = 0;

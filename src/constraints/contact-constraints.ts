@@ -233,15 +233,21 @@ export function copyContactSettings(out: ContactSettings, source: ContactSetting
     return out;
 }
 
-function setContactSettings(
-    settings: ContactSettings,
-    combinedFriction: number,
-    combinedRestitution: number,
-    isSensor: boolean,
-): ContactSettings {
-    settings.combinedFriction = combinedFriction;
-    settings.combinedRestitution = combinedRestitution;
-    settings.isSensor = isSensor;
+/** the settings of a contact before its listener: the bodies' materials combined, no mass scales, no surface velocities */
+function setContactSettings(settings: ContactSettings, bodyA: body.RigidBody, bodyB: body.RigidBody): ContactSettings {
+    settings.combinedFriction = combineMaterial(
+        bodyA.friction,
+        bodyB.friction,
+        bodyA.frictionCombineMode,
+        bodyB.frictionCombineMode,
+    );
+    settings.combinedRestitution = combineMaterial(
+        bodyA.restitution,
+        bodyB.restitution,
+        bodyA.restitutionCombineMode,
+        bodyB.restitutionCombineMode,
+    );
+    settings.isSensor = bodyA.sensor || bodyB.sensor;
     settings.invMassScale1 = 1;
     settings.invMassScale2 = 1;
     settings.invInertiaScale1 = 1;
@@ -286,30 +292,32 @@ const _calcBias_v2 = /* @__PURE__ */ vec3.create();
  * Calculate the normal velocity bias for a contact constraint.
  * Includes speculative contacts, restitution, and gravity+force correction.
  *
+ * The bias goes into the point's normal constraint part, and the penetration comes in by point index: as a return
+ * value and an argument each would be a heap allocation per contact point.
+ *
+ * @param constraint contact constraint, with its normal and restitution set
+ * @param i index of the contact point, its moment arms and its penetration
  * @param bodyA first body in contact
  * @param bodyB second body in contact
- * @param penetration how far the contact points overlap along the normal (> 0 penetrating, < 0 separated)
- * @param normal contact normal (world space, points from A to B)
- * @param rA moment arm from body A's COM to its contact point
- * @param rB moment arm from body B's COM to its contact point
- * @param combinedRestitution combined restitution coefficient
+ * @param settings world settings (gravity, minimum velocity for restitution)
  * @param deltaTime physics time step
- * @param gravity gravity vector
- * @param minVelocityForRestitution minimum velocity threshold for restitution
- * @returns Normal velocity bias for constraint solving
  */
 function calculateNormalVelocityBias(
+    constraint: ContactConstraint,
+    i: number,
     bodyA: body.RigidBody,
     bodyB: body.RigidBody,
-    penetration: number,
-    normal: Vec3,
-    rA: Vec3,
-    rB: Vec3,
-    combinedRestitution: number,
+    settings: WorldSettings,
     deltaTime: number,
-    gravity: Vec3,
-    minVelocityForRestitution: number,
-): number {
+): void {
+    const springPart = constraint.contactPoints[i].normalConstraint.springPart;
+    const normal = constraint.normal;
+    const combinedRestitution = constraint.restitution;
+    const gravity = settings.gravity;
+    const penetration = _addContactConstraint_penetrations[i];
+    const rA = _addContactConstraint_rAs[i];
+    const rB = _addContactConstraint_rBs[i];
+
     // step 1: calculate relative velocity at contact point
     // check for non-static (both dynamic and kinematic contribute velocity)
     const aIsMoving = bodyA.motionType !== MotionType.STATIC;
@@ -342,7 +350,8 @@ function calculateNormalVelocityBias(
         relVelZ = _calcBias_v2[2];
     } else {
         // both static (shouldn't happen for constraints)
-        return 0;
+        springPart.bias = 0;
+        return;
     }
 
     // normalVelocity = relativeVelocity · normal
@@ -358,7 +367,7 @@ function calculateNormalVelocityBias(
     // step 3: determine final bias with restitution
     let normalVelocityBias: number;
 
-    if (combinedRestitution > 0 && normalVelocity < -minVelocityForRestitution) {
+    if (combinedRestitution > 0 && normalVelocity < -settings.solver.minVelocityForRestitution) {
         // we have a velocity that is big enough for restitution. This is where speculative contacts don't work
         // great as we have to decide now if we're going to apply the restitution or not.
         // if the relative velocity is big enough for a hit, we apply the restitution (in the end, due to other constraints,
@@ -423,7 +432,7 @@ function calculateNormalVelocityBias(
         normalVelocityBias = speculativeContactVelocityBias;
     }
 
-    return normalVelocityBias;
+    springPart.bias = normalVelocityBias;
 }
 
 const _addContactConstraint_relativePointOnA = /* @__PURE__ */ vec3.create();
@@ -454,9 +463,39 @@ const _addContactConstraint_rBs: [Vec3, Vec3, Vec3, Vec3] = [
     /* @__PURE__ */ vec3.create(),
     /* @__PURE__ */ vec3.create(),
 ];
+// each point's penetration along the normal (> 0 penetrating, < 0 separated)
+const _addContactConstraint_penetrations = [0, 0, 0, 0];
 const _addContactConstraint_comMinusBaseA = /* @__PURE__ */ vec3.create();
 const _addContactConstraint_comMinusBaseB = /* @__PURE__ */ vec3.create();
 const _addContactConstraint_deltaCom = /* @__PURE__ */ vec3.create();
+
+/**
+ * calculate the constraint properties of one of a contact's axis parts, whose velocity bias is already in its spring part,
+ * with the constraint's masses and the inertias bound by beginContactConstraint
+ */
+function setupAxisPart(
+    part: axisConstraintPart.AxisConstraintPart,
+    constraint: ContactConstraint,
+    bodyA: body.RigidBody,
+    bodyB: body.RigidBody,
+    rA: Vec3,
+    rB: Vec3,
+    axis: Vec3,
+): void {
+    axisConstraintPart.calculateConstraintProperties(
+        part,
+        bodyA,
+        bodyB,
+        constraint.invMassA,
+        constraint.invMassB,
+        _invInertiaA,
+        _invInertiaB,
+        rA,
+        rB,
+        axis,
+        part.springPart.bias,
+    );
+}
 
 /**
  * Compute the manifold-level friction setup: each body's friction point (the mean of that body's own contact
@@ -524,36 +563,11 @@ function calculateFrictionConstraintProperties(
     vec3.set(rA, fpax, fpay, fpaz);
     vec3.set(rB, fpbx, fpby, fpbz);
 
-    const frictionBias1 = calculateFrictionBias(settings, rA, constraint.tangent1);
-    const frictionBias2 = calculateFrictionBias(settings, rA, constraint.tangent2);
+    constraint.frictionConstraint1.springPart.bias = calculateFrictionBias(settings, rA, constraint.tangent1);
+    setupAxisPart(constraint.frictionConstraint1, constraint, bodyA, bodyB, rA, rB, constraint.tangent1);
 
-    axisConstraintPart.calculateConstraintProperties(
-        constraint.frictionConstraint1,
-        bodyA,
-        bodyB,
-        constraint.invMassA,
-        constraint.invMassB,
-        _invInertiaA,
-        _invInertiaB,
-        rA,
-        rB,
-        constraint.tangent1,
-        frictionBias1,
-    );
-
-    axisConstraintPart.calculateConstraintProperties(
-        constraint.frictionConstraint2,
-        bodyA,
-        bodyB,
-        constraint.invMassA,
-        constraint.invMassB,
-        _invInertiaA,
-        _invInertiaB,
-        rA,
-        rB,
-        constraint.tangent2,
-        frictionBias2,
-    );
+    constraint.frictionConstraint2.springPart.bias = calculateFrictionBias(settings, rA, constraint.tangent2);
+    setupAxisPart(constraint.frictionConstraint2, constraint, bodyA, bodyB, rA, rB, constraint.tangent2);
 
     if (N > 1) {
         // angular friction bias = relative angular surface velocity along the contact normal
@@ -594,9 +608,7 @@ function beginContactConstraint(
     contactConstraints: ContactConstraints,
     bodyA: body.RigidBody,
     bodyB: body.RigidBody,
-    subShapeIdA: number,
-    subShapeIdB: number,
-    contactIndex: number,
+    contact: contacts.Contact,
     worldSpaceNormal: Vec3,
     contactSettings: ContactSettings,
     stepStamp: number,
@@ -611,12 +623,12 @@ function beginContactConstraint(
     // set body indices and sub-shape IDs
     constraint.bodyIndexA = bodyA.index;
     constraint.bodyIndexB = bodyB.index;
-    constraint.subShapeIdA = subShapeIdA;
-    constraint.subShapeIdB = subShapeIdB;
-    constraint.contactIndex = contactIndex; // store ID for impulse writeback
+    constraint.subShapeIdA = contact.subShapeIdA;
+    constraint.subShapeIdB = contact.subShapeIdB;
+    constraint.contactIndex = contact.contactIndex; // store ID for impulse writeback
 
     // compute sort key for deterministic constraint solving
-    computeContactSortKey(constraint, bodyA.id, subShapeIdA, bodyB.id, subShapeIdB);
+    setContactSortKey(constraint, contact);
 
     // normal and tangents
     vec3.copy(constraint.normal, worldSpaceNormal);
@@ -697,55 +709,34 @@ function beginContactConstraint(
 
 /**
  * finish contact point i of a constraint whose local positions and warm start lambda are already set: its
- * restitution / speculative velocity bias and its non-penetration constraint part, with the moment arms rA / rB
- * from each body's center of mass to that body's own contact point
+ * restitution / speculative velocity bias and its non-penetration constraint part. reads the point's moment arms and
+ * penetration from _addContactConstraint_rAs / rBs / penetrations
  */
 function setupContactPoint(
     constraint: ContactConstraint,
     i: number,
     bodyA: body.RigidBody,
     bodyB: body.RigidBody,
-    rA: Vec3,
-    rB: Vec3,
-    penetration: number,
-    contactSettings: ContactSettings,
     settings: WorldSettings,
     deltaTime: number,
 ): void {
-    const cp = constraint.contactPoints[i];
-
     // calculate normal velocity bias with restitution and speculative contacts
-    const normalVelocityBias = calculateNormalVelocityBias(
-        bodyA,
-        bodyB,
-        penetration,
-        constraint.normal,
-        rA,
-        rB,
-        contactSettings.combinedRestitution,
-        deltaTime,
-        settings.gravity,
-        settings.solver.minVelocityForRestitution,
-    );
+    calculateNormalVelocityBias(constraint, i, bodyA, bodyB, settings, deltaTime);
 
-    axisConstraintPart.calculateConstraintProperties(
-        cp.normalConstraint,
+    setupAxisPart(
+        constraint.contactPoints[i].normalConstraint,
+        constraint,
         bodyA,
         bodyB,
-        constraint.invMassA,
-        constraint.invMassB,
-        _invInertiaA,
-        _invInertiaB,
-        rA,
-        rB,
+        _addContactConstraint_rAs[i],
+        _addContactConstraint_rBs[i],
         constraint.normal,
-        normalVelocityBias,
     );
 }
 
 /**
  * manifold-level friction: 2 linear parts + 1 angular part anchored at each body's friction point,
- * with the previous step's lambdas transferred wholesale (zero for a new contact). the transferred
+ * with the previous step's lambdas transferred wholesale (zero for a new contact, which has no prev). the transferred
  * lambdas are mirrored into the write-side cache so they're a no-op if the constraint never runs
  * (e.g. fully kinematic pair).
  */
@@ -754,15 +745,13 @@ function setupFrictionConstraints(
     bodyA: body.RigidBody,
     bodyB: body.RigidBody,
     contactSettings: ContactSettings,
-    prevFrictionLambda1: number,
-    prevFrictionLambda2: number,
-    prevAngularFrictionLambda: number,
+    prev: contacts.CachedManifold | null,
     curr: contacts.CachedManifold,
 ): void {
     if (contactSettings.combinedFriction > 0 && constraint.numContactPoints > 0) {
-        constraint.frictionConstraint1.totalLambda = prevFrictionLambda1;
-        constraint.frictionConstraint2.totalLambda = prevFrictionLambda2;
-        constraint.angularFrictionConstraint.totalLambda = prevAngularFrictionLambda;
+        constraint.frictionConstraint1.totalLambda = prev ? prev.frictionLambda1 : 0;
+        constraint.frictionConstraint2.totalLambda = prev ? prev.frictionLambda2 : 0;
+        constraint.angularFrictionConstraint.totalLambda = prev ? prev.angularFrictionLambda : 0;
 
         calculateFrictionConstraintProperties(
             constraint,
@@ -784,6 +773,33 @@ function setupFrictionConstraints(
         curr.frictionLambda2 = 0;
         curr.angularFrictionLambda = 0;
     }
+}
+
+/** contacts.findContactInPair with the sub-shape ids of a manifold, which are too large to pass without an allocation each */
+function findContactOfManifold(
+    contactsState: contacts.Contacts,
+    pairs: Pairs,
+    pairRecordIndex: number,
+    contactManifold: ContactManifold,
+): contacts.Contact | null {
+    const subShapeIdA = contactManifold.subShapeIdA;
+    const subShapeIdB = contactManifold.subShapeIdB;
+    let contactIndex = pairs.firstContact[pairRecordIndex];
+    while (contactIndex !== contacts.INVALID_CONTACT_KEY) {
+        const contact = contactsState.contacts[contactIndex];
+        if (contact.subShapeIdA === subShapeIdA && contact.subShapeIdB === subShapeIdB) return contact;
+        contactIndex = contact.nextInPair;
+    }
+    return null;
+}
+
+/** whether a contact point is close enough to a cached one, on both bodies, to take over its impulse */
+function isSameContactPoint(cp: WorldContactPoint, cached: contacts.CachedContactPoint, settings: WorldSettings): boolean {
+    const threshold = settings.contacts.contactPointPreserveLambdaMaxDistSq;
+    return (
+        vec3.squaredDistance(cp.localPositionA, cached.position1) <= threshold &&
+        vec3.squaredDistance(cp.localPositionB, cached.position2) <= threshold
+    );
 }
 
 /**
@@ -813,13 +829,7 @@ export function addContactConstraint(
 
     // find or create the contact nested under this pair record (all chain contacts share the
     // id-sorted body pair, so matching sub-shape ids is enough after the body-order swap above)
-    const existingContact = contacts.findContactInPair(
-        contactsState,
-        pairs,
-        pairRecordIndex,
-        contactManifold.subShapeIdA,
-        contactManifold.subShapeIdB,
-    );
+    const existingContact = findContactOfManifold(contactsState, pairs, pairRecordIndex, contactManifold);
     const contact =
         existingContact ??
         contacts.createContact(
@@ -851,12 +861,7 @@ export function addContactConstraint(
     curr.numContactPoints = contactManifold.numContactPoints;
 
     // prepare contact settings that will be passed to Listener
-    const contactSettings = setContactSettings(
-        _addContactConstraint_contactSettings,
-        combineMaterial(bodyA.friction, bodyB.friction, bodyA.frictionCombineMode, bodyB.frictionCombineMode),
-        combineMaterial(bodyA.restitution, bodyB.restitution, bodyA.restitutionCombineMode, bodyB.restitutionCombineMode),
-        bodyA.sensor || bodyB.sensor,
-    );
+    const contactSettings = setContactSettings(_addContactConstraint_contactSettings, bodyA, bodyB);
 
     // the listener's materials are the shapes', by sub shape id, as jolt's: the hits that found the contact carry none
     contactManifold.materialIdA = getShapeMaterial(bodyA.shape, contactManifold.subShapeIdA);
@@ -881,9 +886,7 @@ export function addContactConstraint(
             contactConstraints,
             bodyA,
             bodyB,
-            contactManifold.subShapeIdA,
-            contactManifold.subShapeIdB,
-            contact.contactIndex,
+            contact,
             contactManifold.worldSpaceNormal,
             contactSettings,
             stepStamp,
@@ -930,12 +933,7 @@ export function addContactConstraint(
             if (existingContact) {
                 for (let j = 0; j < prev.numContactPoints; j++) {
                     const point = prev.contactPoints[j];
-
-                    const dist1Sq = vec3.squaredDistance(cp.localPositionA, point.position1);
-                    const dist2Sq = vec3.squaredDistance(cp.localPositionB, point.position2);
-                    const threshold = settings.contacts.contactPointPreserveLambdaMaxDistSq;
-
-                    if (dist1Sq <= threshold && dist2Sq <= threshold) {
+                    if (isSameContactPoint(cp, point, settings)) {
                         cp.normalConstraint.totalLambda = point.normalLambda;
                         lambdaSet = true;
                         break;
@@ -948,14 +946,14 @@ export function addContactConstraint(
             }
 
             // penetration along the normal, then the points relative to each body's centre of mass
-            const penetration =
+            _addContactConstraint_penetrations[i] =
                 (pointA[0] - pointB[0]) * contactManifold.worldSpaceNormal[0] +
                 (pointA[1] - pointB[1]) * contactManifold.worldSpaceNormal[1] +
                 (pointA[2] - pointB[2]) * contactManifold.worldSpaceNormal[2];
-            const rA = vec3.subtract(_addContactConstraint_rAs[i], pointA, comMinusBaseA);
-            const rB = vec3.subtract(_addContactConstraint_rBs[i], pointB, comMinusBaseB);
+            vec3.subtract(_addContactConstraint_rAs[i], pointA, comMinusBaseA);
+            vec3.subtract(_addContactConstraint_rBs[i], pointB, comMinusBaseB);
 
-            setupContactPoint(constraint, i, bodyA, bodyB, rA, rB, penetration, contactSettings, settings, deltaTime);
+            setupContactPoint(constraint, i, bodyA, bodyB, settings, deltaTime);
 
             // store to write-side cache for next frame's warm starting
             const cachedPoint = curr.contactPoints[i];
@@ -966,20 +964,7 @@ export function addContactConstraint(
             cachedPoint.normalLambda = cp.normalConstraint.totalLambda;
         }
 
-        if (existingContact) {
-            setupFrictionConstraints(
-                constraint,
-                bodyA,
-                bodyB,
-                contactSettings,
-                prev.frictionLambda1,
-                prev.frictionLambda2,
-                prev.angularFrictionLambda,
-                curr,
-            );
-        } else {
-            setupFrictionConstraints(constraint, bodyA, bodyB, contactSettings, 0, 0, 0, curr);
-        }
+        setupFrictionConstraints(constraint, bodyA, bodyB, contactSettings, existingContact ? prev : null, curr);
 
         return true;
     }
@@ -1089,12 +1074,7 @@ export function addContactConstraintFromCache(
         vec3.add(positionsB[i], positionsB[i], bodyB.centerOfMassPosition);
     }
 
-    const contactSettings = setContactSettings(
-        _addContactConstraint_contactSettings,
-        combineMaterial(bodyA.friction, bodyB.friction, bodyA.frictionCombineMode, bodyB.frictionCombineMode),
-        combineMaterial(bodyA.restitution, bodyB.restitution, bodyA.restitutionCombineMode, bodyB.restitutionCombineMode),
-        bodyA.sensor || bodyB.sensor,
-    );
+    const contactSettings = setContactSettings(_addContactConstraint_contactSettings, bodyA, bodyB);
 
     // the listener is the only consumer of a ContactManifold on this path, so it is built on demand
     if (contactListener?.onContactPersisted) {
@@ -1138,9 +1118,7 @@ export function addContactConstraintFromCache(
             contactConstraints,
             bodyA,
             bodyB,
-            contact.subShapeIdA,
-            contact.subShapeIdB,
-            contact.contactIndex,
+            contact,
             worldSpaceNormal,
             contactSettings,
             stepStamp,
@@ -1163,24 +1141,15 @@ export function addContactConstraintFromCache(
             // the cached points relative to each body's centre of mass, and their penetration along the normal
             const rA = mat4.multiply3x3Vec(_addContactConstraint_rAs[i], rotA, prevPoint.position1);
             const rB = mat4.multiply3x3Vec(_addContactConstraint_rBs[i], rotB, prevPoint.position2);
-            const penetration =
+            _addContactConstraint_penetrations[i] =
                 (rA[0] - rB[0] + deltaCom[0]) * worldSpaceNormal[0] +
                 (rA[1] - rB[1] + deltaCom[1]) * worldSpaceNormal[1] +
                 (rA[2] - rB[2] + deltaCom[2]) * worldSpaceNormal[2];
 
-            setupContactPoint(constraint, i, bodyA, bodyB, rA, rB, penetration, contactSettings, settings, deltaTime);
+            setupContactPoint(constraint, i, bodyA, bodyB, settings, deltaTime);
         }
 
-        setupFrictionConstraints(
-            constraint,
-            bodyA,
-            bodyB,
-            contactSettings,
-            prev.frictionLambda1,
-            prev.frictionLambda2,
-            prev.angularFrictionLambda,
-            curr,
-        );
+        setupFrictionConstraints(constraint, bodyA, bodyB, contactSettings, prev, curr);
 
         return true;
     }
@@ -1949,23 +1918,27 @@ export function solvePositionConstraintsForIsland(
     return anyImpulseApplied;
 }
 
-let _sortKeyHigh = 0;
-let _sortKeyLow = 0;
+/** the six u32 words hashed into a contact's sort key */
+const _sortKeyWords = [0, 0, 0, 0, 0, 0];
 
-/** fold the four little endian bytes of a u32 into the 64 bit fnv-1a hash held in _sortKeyHigh / _sortKeyLow */
-function fnv1a64Word(word: number): void {
-    let high = _sortKeyHigh;
-    let low = _sortKeyLow;
-    for (let byte = 0; byte < 4; byte++) {
-        low = (low ^ ((word >>> (byte * 8)) & 0xff)) >>> 0;
-        // hash * 0x100000001b3 mod 2^64 = hash * 0x1b3 + (hash << 40), in 32 bit halves.
-        // low * 0x1b3 < 2^41, exact in a double
-        const lowProduct = low * 0x1b3;
-        high = (Math.imul(high, 0x1b3) + Math.floor(lowProduct / 0x100000000) + (low << 8)) >>> 0;
-        low = lowProduct >>> 0;
+/** the 64 bit fnv-1a hash of _sortKeyWords, each word as its four little endian bytes */
+function hashSortKeyWords(out: Pick<ContactConstraint, 'sortKeyHigh' | 'sortKeyLow'>): void {
+    // fnv-1a offset basis 0xcbf29ce484222325
+    let high = 0xcbf29ce4;
+    let low = 0x84222325;
+    for (let i = 0; i < 6; i++) {
+        const word = _sortKeyWords[i];
+        for (let shift = 0; shift < 32; shift += 8) {
+            low = (low ^ ((word >>> shift) & 0xff)) >>> 0;
+            // hash * 0x100000001b3 mod 2^64 = hash * 0x1b3 + (hash << 40), in 32 bit halves.
+            // low * 0x1b3 < 2^41, exact in a double
+            const lowProduct = low * 0x1b3;
+            high = (Math.imul(high, 0x1b3) + Math.floor(lowProduct / 0x100000000) + (low << 8)) >>> 0;
+            low = lowProduct >>> 0;
+        }
     }
-    _sortKeyHigh = high;
-    _sortKeyLow = low;
+    out.sortKeyHigh = high;
+    out.sortKeyLow = low;
 }
 
 /**
@@ -1980,17 +1953,27 @@ export function computeContactSortKey(
     bodyIdB: number,
     subShapeIdB: number,
 ): void {
-    // fnv-1a offset basis 0xcbf29ce484222325
-    _sortKeyHigh = 0xcbf29ce4;
-    _sortKeyLow = 0x84222325;
-    fnv1a64Word(bodyIdA >>> 0);
-    fnv1a64Word(Math.floor(bodyIdA / 0x100000000));
-    fnv1a64Word(subShapeIdA);
-    fnv1a64Word(bodyIdB >>> 0);
-    fnv1a64Word(Math.floor(bodyIdB / 0x100000000));
-    fnv1a64Word(subShapeIdB);
-    out.sortKeyHigh = _sortKeyHigh;
-    out.sortKeyLow = _sortKeyLow;
+    _sortKeyWords[0] = bodyIdA >>> 0;
+    _sortKeyWords[1] = Math.floor(bodyIdA / 0x100000000);
+    _sortKeyWords[2] = subShapeIdA;
+    _sortKeyWords[3] = bodyIdB >>> 0;
+    _sortKeyWords[4] = Math.floor(bodyIdB / 0x100000000);
+    _sortKeyWords[5] = subShapeIdB;
+    hashSortKeyWords(out);
+}
+
+/**
+ * computeContactSortKey for a contact's own ids. the ids are mostly too large for a small integer, so each one passed to a
+ * call would be a heap allocation per contact: they go from the contact to the words directly
+ */
+function setContactSortKey(constraint: ContactConstraint, contact: contacts.Contact): void {
+    _sortKeyWords[0] = contact.bodyIdA >>> 0;
+    _sortKeyWords[1] = Math.floor(contact.bodyIdA / 0x100000000);
+    _sortKeyWords[2] = contact.subShapeIdA;
+    _sortKeyWords[3] = contact.bodyIdB >>> 0;
+    _sortKeyWords[4] = Math.floor(contact.bodyIdB / 0x100000000);
+    _sortKeyWords[5] = contact.subShapeIdB;
+    hashSortKeyWords(constraint);
 }
 
 /**
