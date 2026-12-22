@@ -2,7 +2,7 @@ import type { Mat4 } from 'math';
 import { mat4, type Quat, type Vec3, vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import type { MassProperties } from '../body/mass-properties';
-import type { SubShapeId } from '../body/sub-shape';
+import { EMPTY_SUB_SHAPE_ID, type SubShapeId } from '../body/sub-shape';
 import type { CastRayCollector, CastRaySettings } from '../collision/cast-ray-vs-shape';
 import type { CastShapeCollector, CastShapeSettings } from '../collision/cast-shape-vs-shape';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
@@ -465,6 +465,14 @@ export function computeMassProperties(out: MassProperties, shape: Shape): MassPr
     return out;
 }
 
+/**
+ * the same sub shape id, but the empty one, which every body with a single shape has, as a constant: shape definitions are
+ * called through a table, and an id read from a field or a list would be a heap allocation per call
+ */
+function withoutBoxingEmpty(subShapeId: SubShapeId): SubShapeId {
+    return subShapeId === EMPTY_SUB_SHAPE_ID ? EMPTY_SUB_SHAPE_ID : subShapeId;
+}
+
 const _supportingFaceResult = /* @__PURE__ */ createSupportingFaceResult();
 
 /**
@@ -484,6 +492,17 @@ export function getShapeSupportingFace(
     transform: Mat4,
     scale: Vec3,
 ): void {
+    // a sub shape id is too large for v8's small integers, so passing one to a call that is not inlined allocates
+    _supportingFaceSubShapeId[0] = subShapeId;
+    computeSupportingFace(out, shape, localDirection, transform, scale);
+}
+
+/** the sub shape id of the supporting face to compute, a list of one number */
+const _supportingFaceSubShapeId: number[] = [0.5];
+
+function computeSupportingFace(out: Face, shape: Shape, localDirection: Vec3, transform: Mat4, scale: Vec3): void {
+    const subShapeId = withoutBoxingEmpty(_supportingFaceSubShapeId[0]);
+
     mat4.copy(_supportingFaceResult.transform, transform);
     vec3.copy(_supportingFaceResult.scale, scale);
 
@@ -519,6 +538,17 @@ export function getShapeInnerRadius(shape: Shape): number {
  * (jolt: ScaleHelpers::RotateScale behind the child's TransformScale)
  */
 export function transformScale(out: Vec3, rotation: Quat, scaleX: number, scaleY: number, scaleZ: number): Vec3 {
+    out[0] = scaleX;
+    out[1] = scaleY;
+    out[2] = scaleZ;
+    return rotateScale(out, rotation);
+}
+
+/** {@link transformScale} in place. it is too large to be inlined, where scales passed as numbers would be heap allocations */
+function rotateScale(scale: Vec3, rotation: Quat): Vec3 {
+    const scaleX = scale[0];
+    const scaleY = scale[1];
+    const scaleZ = scale[2];
     const x = rotation[0];
     const y = rotation[1];
     const z = rotation[2];
@@ -534,10 +564,7 @@ export function transformScale(out: Vec3, rotation: Quat, scaleX: number, scaleY
     const uniform = dxy * dxy + dyz * dyz + dzx * dzx <= 1.0e-8;
 
     if (identityDistanceSq <= 1.0e-12 || uniform) {
-        out[0] = scaleX;
-        out[1] = scaleY;
-        out[2] = scaleZ;
-        return out;
+        return scale;
     }
 
     // rotation matrix entries r<row><column>
@@ -551,13 +578,13 @@ export function transformScale(out: Vec3, rotation: Quat, scaleX: number, scaleY
     const r21 = 2 * (y * z + w * x);
     const r22 = 1 - 2 * (x * x + y * y);
 
-    out[0] = scaleX * r00 * r00 + scaleY * r10 * r10 + scaleZ * r20 * r20;
-    out[1] = scaleX * r01 * r01 + scaleY * r11 * r11 + scaleZ * r21 * r21;
-    out[2] = scaleX * r02 * r02 + scaleY * r12 * r12 + scaleZ * r22 * r22;
-    return out;
+    scale[0] = scaleX * r00 * r00 + scaleY * r10 * r10 + scaleZ * r20 * r20;
+    scale[1] = scaleX * r01 * r01 + scaleY * r11 * r11 + scaleZ * r21 * r21;
+    scale[2] = scaleX * r02 * r02 + scaleY * r12 * r12 + scaleZ * r22 * r22;
+    return scale;
 }
 
 /** the material id of the leaf a sub shape id names, -1 for none */
 export function getShapeMaterial(shape: Shape, subShapeId: SubShapeId): number {
-    return shapeDefs[shape.type].getMaterial(shape, subShapeId);
+    return shapeDefs[shape.type].getMaterial(shape, withoutBoxingEmpty(subShapeId));
 }

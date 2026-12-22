@@ -71,6 +71,17 @@ export function nodeGetCenter(out: Vec3, buffer: number[], offset: number): void
     out[2] = (buffer[offset + NODE_MIN_Z] + buffer[offset + NODE_MAX_Z]) * 0.5;
 }
 
+/** whether node a's center is at most as far from a point as node b's center */
+export function nodeIsCloser(buffer: number[], offsetA: number, offsetB: number, point: Vec3): boolean {
+    const ax = (buffer[offsetA + NODE_MIN_X] + buffer[offsetA + NODE_MAX_X]) * 0.5 - point[0];
+    const ay = (buffer[offsetA + NODE_MIN_Y] + buffer[offsetA + NODE_MAX_Y]) * 0.5 - point[1];
+    const az = (buffer[offsetA + NODE_MIN_Z] + buffer[offsetA + NODE_MAX_Z]) * 0.5 - point[2];
+    const bx = (buffer[offsetB + NODE_MIN_X] + buffer[offsetB + NODE_MAX_X]) * 0.5 - point[0];
+    const by = (buffer[offsetB + NODE_MIN_Y] + buffer[offsetB + NODE_MAX_Y]) * 0.5 - point[1];
+    const bz = (buffer[offsetB + NODE_MIN_Z] + buffer[offsetB + NODE_MAX_Z]) * 0.5 - point[2];
+    return ax * ax + ay * ay + az * az <= bx * bx + by * by + bz * bz;
+}
+
 /** test ray-AABB intersection using node bounds directly */
 export function nodeIntersectsRay(
     buffer: number[],
@@ -132,6 +143,21 @@ export function nodeIntersectsRay(
     if (tzmax < tmax || Number.isNaN(tmax)) tmax = tzmax;
 
     return tmin <= far && tmax >= near;
+}
+
+/**
+ * test AABB-AABB intersection using node bounds directly, with the box as a whole.
+ * for functions too large to have this inlined, where every bound passed as a number would be a heap allocation
+ */
+export function nodeIntersectsBox3(buffer: number[], offset: number, box: Box3): boolean {
+    return (
+        buffer[offset + NODE_MIN_X] <= box[3] &&
+        buffer[offset + NODE_MAX_X] >= box[0] &&
+        buffer[offset + NODE_MIN_Y] <= box[4] &&
+        buffer[offset + NODE_MAX_Y] >= box[1] &&
+        buffer[offset + NODE_MIN_Z] <= box[5] &&
+        buffer[offset + NODE_MAX_Z] >= box[2]
+    );
 }
 
 /** test AABB-AABB intersection using node bounds directly */

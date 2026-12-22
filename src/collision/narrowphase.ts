@@ -1,18 +1,14 @@
 import type { Vec3 } from 'math';
 import type { RigidBody } from '../body/rigid-body';
 import { EMPTY_SUB_SHAPE_ID } from '../body/sub-shape';
-import { collisionDispatch, type Shape, ShapeType, shapeDefs } from '../shapes/shapes';
+import { type CollideShapeVsShapeFn, collisionDispatch, type Shape, ShapeType, shapeDefs } from '../shapes/shapes';
 import { castRayVsTriangleMeshBody } from '../shapes/triangle-mesh';
 import type { CastRayCollector, CastRaySettings } from './cast-ray-vs-shape';
 import type { CastShapeCollector, CastShapeSettings } from './cast-shape-vs-shape';
 import type { CollidePointCollector, CollidePointSettings } from './collide-point-vs-shape';
-import {
-    type CollideShapeCollector,
-    type CollideShapeSettings,
-    copyCollideShapeSettings,
-    createDefaultCollideShapeSettings,
-} from './collide-shape-vs-shape';
-import { InternalEdgeRemovingCollector } from './internal-edge-removing-collector';
+import type { CollideShapeCollector, CollideShapeSettings } from './collide-shape-vs-shape';
+import { collidePlacedWithInternalEdgeRemoval } from './internal-edge-removing-collector';
+import { placedCollideFn } from './placed-collide';
 
 export type { CastRayCollector, CastRayHit, CastRaySettings } from './cast-ray-vs-shape';
 export {
@@ -219,9 +215,6 @@ export {
 } from './collide-shape-vs-shape';
 export { InternalEdgeRemovingCollector, type VoidedFeature } from './internal-edge-removing-collector';
 
-const _internalEdgeRemovingCollector = /* @__PURE__ */ new InternalEdgeRemovingCollector();
-const _internalEdgeRemoval_modifiedSettings = /* @__PURE__ */ createDefaultCollideShapeSettings();
-
 /**
  * Collide two shapes using the registered collision dispatch handlers.
  * If no handler is registered for the shape pair, treats as no-op (no collision).
@@ -306,79 +299,9 @@ export function collideShapeVsShape(
  * use this for objects that need smooth sliding across multi-primitive surfaces
  * (e.g., character controllers, rolling objects on triangle meshes).
  */
-export function collideShapeVsShapeWithInternalEdgeRemoval(
-    collector: CollideShapeCollector,
-    settings: CollideShapeSettings,
-    shapeA: Shape,
-    subShapeIdA: number,
-    subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
-    shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
-): void {
-    // copy settings and force required flags
-    copyCollideShapeSettings(_internalEdgeRemoval_modifiedSettings, settings);
-    _internalEdgeRemoval_modifiedSettings.collideOnlyWithActiveEdges = false; // must collide with all edges
-    _internalEdgeRemoval_modifiedSettings.collectFaces = true; // must collect faces
-
-    // setup reusable wrapper collector
-    _internalEdgeRemovingCollector.set(collector, settings.internalEdgeRemovalVertexToleranceSq);
-
-    // delegate to standard collision
-    collideShapeVsShape(
-        _internalEdgeRemovingCollector,
-        _internalEdgeRemoval_modifiedSettings,
-        shapeA,
-        subShapeIdA,
-        subShapeIdBitsA,
-        posAX,
-        posAY,
-        posAZ,
-        quatAX,
-        quatAY,
-        quatAZ,
-        quatAW,
-        scaleAX,
-        scaleAY,
-        scaleAZ,
-        shapeB,
-        subShapeIdB,
-        subShapeIdBitsB,
-        posBX,
-        posBY,
-        posBZ,
-        quatBX,
-        quatBY,
-        quatBZ,
-        quatBW,
-        scaleBX,
-        scaleBY,
-        scaleBZ,
-    );
-
-    // flush delayed results
-    _internalEdgeRemovingCollector.flush();
-}
+export const collideShapeVsShapeWithInternalEdgeRemoval: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(
+    collidePlacedWithInternalEdgeRemoval,
+);
 
 export type { CollidePointCollector, CollidePointHit, CollidePointSettings } from './collide-point-vs-shape';
 export {

@@ -11,6 +11,7 @@ import type { BodyVisitor } from './broadphase/body-visitor';
 import * as broadphase from './broadphase/broadphase';
 import * as ccd from './ccd';
 import { rayHitsBox3 } from './collision/cast-utils';
+import { collidePlacedWithInternalEdgeRemoval } from './collision/internal-edge-removing-collector';
 import {
     type CastShapeCollector,
     type CastShapeHit,
@@ -18,13 +19,12 @@ import {
     type CollideShapeCollector,
     type CollideShapeHit,
     castShapeVsShape,
-    collideShapeVsShape,
-    collideShapeVsShapeWithInternalEdgeRemoval,
     copyCastShapeHit,
     createCastShapeHit,
     createDefaultCastShapeSettings,
     createDefaultCollideShapeSettings,
 } from './collision/narrowphase';
+import { collidePlaced, placeBodies } from './collision/placed-collide';
 import { combineMaterial } from './constraints/combine-material';
 import * as axisConstraintPart from './constraints/constraint-part/axis-constraint-part';
 import * as constraints from './constraints/constraints';
@@ -278,9 +278,7 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
                     world.contactConstraints,
                     world.bodies,
                     island.contactIndices,
-                    world.settings.solver.penetrationSlop,
-                    world.settings.solver.baumgarteFactor,
-                    world.settings.solver.maxPenetrationDistance,
+                    world.settings.solver,
                 );
             }
 
@@ -957,40 +955,20 @@ function narrowphase(
 
         // perform collision detection
         if (useEnhancedEdgeRemoval) {
-            // biome-ignore format: pretty
-            collideShapeVsShapeWithInternalEdgeRemoval(
+            collidePlacedWithInternalEdgeRemoval(
                 narrowphaseWithReductionCollector,
                 collideSettings,
-                // body a
                 bodyA.shape,
-                EMPTY_SUB_SHAPE_ID, 0,
-                bodyA.position[0], bodyA.position[1], bodyA.position[2],
-                bodyA.quaternion[0], bodyA.quaternion[1], bodyA.quaternion[2], bodyA.quaternion[3],
-                1, 1, 1,
-                // body b
                 bodyB.shape,
-                EMPTY_SUB_SHAPE_ID, 0,
-                bodyB.position[0], bodyB.position[1], bodyB.position[2],
-                bodyB.quaternion[0], bodyB.quaternion[1], bodyB.quaternion[2], bodyB.quaternion[3],
-                1, 1, 1,
+                placeBodies(bodyA, bodyB),
             );
         } else {
-            // biome-ignore format: pretty
-            collideShapeVsShape(
+            collidePlaced(
                 narrowphaseWithReductionCollector,
                 collideSettings,
-                // body a
                 bodyA.shape,
-                EMPTY_SUB_SHAPE_ID, 0,
-                bodyA.position[0], bodyA.position[1], bodyA.position[2],
-                bodyA.quaternion[0], bodyA.quaternion[1], bodyA.quaternion[2], bodyA.quaternion[3],
-                1, 1, 1,
-                // body b
                 bodyB.shape,
-                EMPTY_SUB_SHAPE_ID, 0,
-                bodyB.position[0], bodyB.position[1], bodyB.position[2],
-                bodyB.quaternion[0], bodyB.quaternion[1], bodyB.quaternion[2], bodyB.quaternion[3],
-                1, 1, 1,
+                placeBodies(bodyA, bodyB),
             );
         }
 
@@ -1010,40 +988,20 @@ function narrowphase(
 
         // perform collision detection
         if (useEnhancedEdgeRemoval) {
-            // biome-ignore format: pretty
-            collideShapeVsShapeWithInternalEdgeRemoval(
+            collidePlacedWithInternalEdgeRemoval(
                 narrowphaseWithoutReductionCollector,
                 collideSettings,
-                // body a
                 bodyA.shape,
-                EMPTY_SUB_SHAPE_ID, 0,
-                bodyA.position[0], bodyA.position[1], bodyA.position[2],
-                bodyA.quaternion[0], bodyA.quaternion[1], bodyA.quaternion[2], bodyA.quaternion[3],
-                1, 1, 1,
-                // body b
                 bodyB.shape,
-                EMPTY_SUB_SHAPE_ID, 0,
-                bodyB.position[0], bodyB.position[1], bodyB.position[2],
-                bodyB.quaternion[0], bodyB.quaternion[1], bodyB.quaternion[2], bodyB.quaternion[3],
-                1, 1, 1,
+                placeBodies(bodyA, bodyB),
             );
         } else {
-            // biome-ignore format: pretty
-            collideShapeVsShape(
+            collidePlaced(
                 narrowphaseWithoutReductionCollector,
                 collideSettings,
-                // body a
                 bodyA.shape,
-                EMPTY_SUB_SHAPE_ID, 0,
-                bodyA.position[0], bodyA.position[1], bodyA.position[2],
-                bodyA.quaternion[0], bodyA.quaternion[1], bodyA.quaternion[2], bodyA.quaternion[3],
-                1, 1, 1,
-                // body b
                 bodyB.shape,
-                EMPTY_SUB_SHAPE_ID, 0,
-                bodyB.position[0], bodyB.position[1], bodyB.position[2],
-                bodyB.quaternion[0], bodyB.quaternion[1], bodyB.quaternion[2], bodyB.quaternion[3],
-                1, 1, 1,
+                placeBodies(bodyA, bodyB),
             );
         }
 

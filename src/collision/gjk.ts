@@ -1,4 +1,4 @@
-import { clamp, type Mat4, mat4, type Vec3, vec3 } from 'math';
+import { type Mat4, mat4, type Vec3, vec3 } from 'math';
 import {
     computeBarycentricCoordinates2d,
     computeBarycentricCoordinates3d,
@@ -44,7 +44,9 @@ function computeClosestPointOnLine(out: ClosestPointResult, a: Vec3, b: Vec3, sq
         out.pointSet = 0b0010;
     } else {
         // closest point lies on line ab: out = a * u + b * v == lerp(a, b, v)
-        vec3.lerp(out.point, a, b, v);
+        out.point[0] = a[0] + v * (b[0] - a[0]);
+        out.point[1] = a[1] + v * (b[1] - a[1]);
+        out.point[2] = a[2] + v * (b[2] - a[2]);
         out.pointSet = 0b0011;
     }
 }
@@ -132,7 +134,7 @@ function computeClosestPointOnTriangle(
         const acLengthSquared = ac2x * ac2x + ac2y * ac2y + ac2z * ac2z;
 
         if (acLengthSquared > squaredTolerance) {
-            const v = clamp(-(ax * ac2x + ay * ac2y + az * ac2z) / acLengthSquared, 0.0, 1.0);
+            const v = Math.max(0.0, Math.min(1.0, -(ax * ac2x + ay * ac2y + az * ac2z) / acLengthSquared));
             const qx = ax + ac2x * v;
             const qy = ay + ac2y * v;
             const qz = az + ac2z * v;
@@ -156,7 +158,7 @@ function computeClosestPointOnTriangle(
         const bcLengthSquared = bc2x * bc2x + bc2y * bc2y + bc2z * bc2z;
 
         if (bcLengthSquared > squaredTolerance) {
-            const v = clamp(-(inB[0] * bc2x + inB[1] * bc2y + inB[2] * bc2z) / bcLengthSquared, 0.0, 1.0);
+            const v = Math.max(0.0, Math.min(1.0, -(inB[0] * bc2x + inB[1] * bc2y + inB[2] * bc2z) / bcLengthSquared));
 
             const qx = inB[0] + bc2x * v;
             const qy = inB[1] + bc2y * v;
@@ -182,7 +184,7 @@ function computeClosestPointOnTriangle(
             const abLengthSquared = ab2x * ab2x + ab2y * ab2y + ab2z * ab2z;
 
             if (abLengthSquared > squaredTolerance) {
-                const v = clamp(-(inA[0] * ab2x + inA[1] * ab2y + inA[2] * ab2z) / abLengthSquared, 0.0, 1.0);
+                const v = Math.max(0.0, Math.min(1.0, -(inA[0] * ab2x + inA[1] * ab2y + inA[2] * ab2z) / abLengthSquared));
 
                 const qx = inA[0] + ab2x * v;
                 const qy = inA[1] + ab2y * v;
@@ -305,6 +307,10 @@ function computeClosestPointOnTriangle(
     out.point[2] = nz * scale;
 }
 
+const TETRAHEDRON_TOLERANCE = 1e-5;
+// not the literal 1e-10, which is a different number. a constant, as a computed number is a heap allocation per face it is passed for
+const TETRAHEDRON_SQUARED_TOLERANCE = TETRAHEDRON_TOLERANCE * TETRAHEDRON_TOLERANCE;
+
 const _otherResult_tet = /* @__PURE__ */ createClosestPointResult();
 
 function computeClosestPointOnTetrahedron(
@@ -314,9 +320,9 @@ function computeClosestPointOnTetrahedron(
     inC: Vec3,
     inD: Vec3,
     mustIncludeD: boolean,
-    tolerance: number,
 ): void {
-    const squaredTolerance = tolerance * tolerance;
+    const tolerance = TETRAHEDRON_TOLERANCE;
+    const squaredTolerance = TETRAHEDRON_SQUARED_TOLERANCE;
 
     // start out assuming point inside all halfspaces
     out.pointSet = 0b1111;
@@ -485,6 +491,8 @@ const _closestPointToSimplex = /* @__PURE__ */ createClosestPointToSimplexResult
 type ClosestPointToSimplexResult = {
     point: Vec3;
     squaredDistance: number;
+    /** input: the squared distance to improve on. a field, as an argument would be a heap allocation per iteration */
+    previousSquaredDistance: number;
     pointSet: number;
     closestPointFound: boolean;
 };
@@ -493,6 +501,7 @@ function createClosestPointToSimplexResult(): ClosestPointToSimplexResult {
     return {
         point: vec3.create(),
         squaredDistance: 0,
+        previousSquaredDistance: Number.MAX_VALUE,
         pointSet: 0,
         closestPointFound: false,
     };
@@ -592,7 +601,6 @@ function updatePointSetYPQ(simplex: Simplex, inSet: number): void {
  */
 function computeClosestPointToSimplex(
     result: ClosestPointToSimplexResult,
-    prevSquaredDist: number,
     lastPointPartOfClosest: boolean,
     simplex: Simplex,
 ): boolean {
@@ -656,7 +664,6 @@ function computeClosestPointToSimplex(
                 _simplexY2,
                 _simplexY3,
                 lastPointPartOfClosest,
-                1e-5,
             );
             break;
         }
@@ -672,7 +679,7 @@ function computeClosestPointToSimplex(
         _closestPoint.point[2] * _closestPoint.point[2];
 
     // check if we found a closer point
-    if (squaredDistance < prevSquaredDist) {
+    if (squaredDistance < result.previousSquaredDistance) {
         result.point[0] = _closestPoint.point[0];
         result.point[1] = _closestPoint.point[1];
         result.point[2] = _closestPoint.point[2];
@@ -801,7 +808,8 @@ export function gjkCastRay(
         recomputeSimplexYFromP(_simplex, _x);
 
         // determine the new closest point from Y to origin
-        const found = computeClosestPointToSimplex(_closestPointToSimplex, v_len_sq, false, _simplex);
+        _closestPointToSimplex.previousSquaredDistance = v_len_sq;
+        const found = computeClosestPointToSimplex(_closestPointToSimplex, false, _simplex);
         if (found) {
             v_len_sq = _closestPointToSimplex.squaredDistance;
             vec3.copy(_v, _closestPointToSimplex.point);
@@ -1040,7 +1048,8 @@ export function gjkCastShape(
         recomputeSimplexYFromPQ(_simplex, _x);
 
         // determine the new closest point from Y to origin
-        const found = computeClosestPointToSimplex(_closestPointToSimplex, vLenSq, false, _simplex);
+        _closestPointToSimplex.previousSquaredDistance = vLenSq;
+        const found = computeClosestPointToSimplex(_closestPointToSimplex, false, _simplex);
 
         if (found) {
             vLenSq = _closestPointToSimplex.squaredDistance;
@@ -1241,6 +1250,18 @@ export function gjkClosestPoints(
     direction: Vec3,
     maxDistanceSquared: number,
 ): void {
+    // the search itself is too large to be inlined, where its numbers would be heap allocations. this part is not
+    _gjkClosestPoints_limits[0] = tolerance;
+    _gjkClosestPoints_limits[1] = maxDistanceSquared;
+    findClosestPoints(out, supportA, supportB, direction);
+}
+
+/** tolerance and squared max distance of a closest points search */
+const _gjkClosestPoints_limits: number[] = [0.5, 0.5];
+
+function findClosestPoints(out: GjkClosestPoints, supportA: Support, supportB: Support, direction: Vec3): void {
+    const tolerance = _gjkClosestPoints_limits[0];
+    const maxDistanceSquared = _gjkClosestPoints_limits[1];
     const squaredTolerance = tolerance * tolerance;
 
     _simplex.size = 0;
@@ -1290,7 +1311,8 @@ export function gjkClosestPoints(
 
         _simplex.size++;
 
-        computeClosestPointToSimplex(_closestPointToSimplex, previousSquaredDistance, true, _simplex);
+        _closestPointToSimplex.previousSquaredDistance = previousSquaredDistance;
+        computeClosestPointToSimplex(_closestPointToSimplex, true, _simplex);
 
         if (!_closestPointToSimplex.closestPointFound) {
             // remove last added point from simplex

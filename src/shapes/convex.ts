@@ -21,13 +21,14 @@ import {
     createPenetrationDepth,
     PenetrationDepthStatus,
     penetrationCastShape,
-    penetrationDepthStepEPA,
-    penetrationDepthStepGJK,
+    stepSupportsEPA,
+    stepSupportsGJK,
 } from '../collision/penetration';
+import { PLACEMENT_B, type Placements, placedCollideFn, readPlacement } from '../collision/placed-collide';
 import * as simplex from '../collision/simplex';
 import { createSupport, SupportFunctionMode, setPointSupport } from '../collision/support';
 import { assert } from '../utils/assert';
-import type { ConvexShape, Shape } from './shapes';
+import type { CollideShapeVsShapeFn, ConvexShape, Shape } from './shapes';
 import { getShapeSupportingFace, setShapeSupport } from './shapes';
 
 /** a convex shape is a single leaf with a single material */
@@ -288,49 +289,26 @@ const _collideConvex_relativeRot = /* @__PURE__ */ quat.create();
 const _collideConvex_relativePos = /* @__PURE__ */ vec3.create();
 const _collideConvex_rotatedRelativePos = /* @__PURE__ */ vec3.create();
 const _collideConvex_posA = /* @__PURE__ */ vec3.create();
+const _collideConvex_posB = /* @__PURE__ */ vec3.create();
 
-/**
- * World-space entry point for convex vs convex collision detection.
- * Transforms shapes into local space and delegates to collideConvexVsConvexLocal.
- */
-export function collideConvexVsConvex(
+function collideConvexVsConvexPlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    _subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    _subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
+    const subShapeIdA = placements[0];
+    const subShapeIdB = placements[12];
+
     // to transform shape B into A's local space, we need to compute:
     // 1. the relative rotation: inv(quatA) * quatB
     // 2. the relative position: inv(quatA) * (posB - posA)
 
-    // set up quaternions and position from parameters
-    quat.set(_collideConvex_quatA, quatAX, quatAY, quatAZ, quatAW);
-    quat.set(_collideConvex_quatB, quatBX, quatBY, quatBZ, quatBW);
-    vec3.set(_collideConvex_posA, posAX, posAY, posAZ);
+    const posA = _collideConvex_posA;
+    const posB = _collideConvex_posB;
+    readPlacement(posA, _collideConvex_quatA, _collideConvex_scaleA, placements, 0);
+    readPlacement(posB, _collideConvex_quatB, _collideConvex_scaleB, placements, PLACEMENT_B);
 
     // compute the conjugate (inverse) of quatA
     quat.conjugate(_collideConvex_invQuatA, _collideConvex_quatA);
@@ -339,14 +317,10 @@ export function collideConvexVsConvex(
     quat.multiply(_collideConvex_relativeRot, _collideConvex_invQuatA, _collideConvex_quatB);
 
     // compute the relative position vector: posB - posA
-    vec3.set(_collideConvex_relativePos, posBX - posAX, posBY - posAY, posBZ - posAZ);
+    vec3.subtract(_collideConvex_relativePos, posB, posA);
 
     // rotate the relative position by inv(quatA) to bring it into A's local space
     vec3.transformQuat(_collideConvex_rotatedRelativePos, _collideConvex_relativePos, _collideConvex_invQuatA);
-
-    // store scales in scratch arrays (needed for the local function call)
-    vec3.set(_collideConvex_scaleA, scaleAX, scaleAY, scaleAZ);
-    vec3.set(_collideConvex_scaleB, scaleBX, scaleBY, scaleBZ);
 
     // build the transformation matrix for A in world space (rotation + translation only, no scale)
     const transformAInWorld = _collideConvex_AtoWorld;
@@ -372,6 +346,12 @@ export function collideConvexVsConvex(
 }
 
 /**
+ * World-space entry point for convex vs convex collision detection.
+ * Transforms shapes into local space and delegates to collideConvexVsConvexLocal.
+ */
+export const collideConvexVsConvex: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideConvexVsConvexPlaced);
+
+/**
  * Local-space collision detection for convex vs convex.
  * Operates in shape A's local space. Shape B's transform is relative to A.
  */
@@ -387,7 +367,23 @@ export function collideConvexVsConvexLocal(
     scaleA: Vec3,
     scaleB: Vec3,
 ): void {
-    const { maxSeparationDistance, collisionTolerance, penetrationTolerance } = settings;
+    _collideConvex_hit.subShapeIdA = subShapeIdA;
+    _collideConvex_hit.subShapeIdB = subShapeIdB;
+    collideConvexInA(collector, settings, shapeA, shapeB, transformBInA, transformAInWorld, scaleA, scaleB);
+}
+
+/** the sub shape ids are those already in `_collideConvex_hit`: as arguments they would be heap allocations */
+function collideConvexInA(
+    collector: CollideShapeCollector,
+    settings: CollideShapeSettings,
+    shapeA: Shape,
+    shapeB: Shape,
+    transformBInA: Mat4,
+    transformAInWorld: Mat4,
+    scaleA: Vec3,
+    scaleB: Vec3,
+): void {
+    const { maxSeparationDistance } = settings;
 
     // TODO: OBB3 early out?
 
@@ -428,16 +424,7 @@ export function collideConvexVsConvexLocal(
 
     let maxSeparationDistanceToUse = maxSeparationDistance;
 
-    penetrationDepthStepGJK(
-        penetrationDepth,
-        simplex,
-        supportA,
-        supportB,
-        supportA.convexRadius + maxSeparationDistanceToUse,
-        supportB.convexRadius,
-        penetrationAxis,
-        collisionTolerance,
-    );
+    stepSupportsGJK(penetrationDepth, simplex, supportA, supportB, penetrationAxis, settings);
 
     // check result of collision detection
     switch (penetrationDepth.status) {
@@ -472,7 +459,7 @@ export function collideConvexVsConvexLocal(
             mat4.copy(supportB.transform, transformBInA);
 
             // perform EPA step
-            if (!penetrationDepthStepEPA(penetrationDepth, supportA, supportB, penetrationTolerance, simplex)) {
+            if (!stepSupportsEPA(penetrationDepth, supportA, supportB, simplex, settings)) {
                 return;
             }
             break;
@@ -523,8 +510,6 @@ export function collideConvexVsConvexLocal(
 
     // populate hit info
     _collideConvex_hit.penetration = penetration;
-    _collideConvex_hit.subShapeIdA = subShapeIdA;
-    _collideConvex_hit.subShapeIdB = subShapeIdB;
     _collideConvex_hit.bodyIdB = collector.bodyIdB;
 
     // gather faces
@@ -533,7 +518,14 @@ export function collideConvexVsConvexLocal(
         _collideConvex_faceDirA[0] = -penetrationDepth.penetrationAxis[0];
         _collideConvex_faceDirA[1] = -penetrationDepth.penetrationAxis[1];
         _collideConvex_faceDirA[2] = -penetrationDepth.penetrationAxis[2];
-        getShapeSupportingFace(_collideConvex_hit.faceA, shapeA, subShapeIdA, _collideConvex_faceDirA, transformAInWorld, scaleA);
+        getShapeSupportingFace(
+            _collideConvex_hit.faceA,
+            shapeA,
+            _collideConvex_hit.subShapeIdA,
+            _collideConvex_faceDirA,
+            transformAInWorld,
+            scaleA,
+        );
 
         // get supporting face of shape B
         // transform penetration axis from A's local to B's local using inverse rotation of transformBInA
@@ -546,7 +538,7 @@ export function collideConvexVsConvexLocal(
         getShapeSupportingFace(
             _collideConvex_hit.faceB,
             shapeB,
-            subShapeIdB,
+            _collideConvex_hit.subShapeIdB,
             _collideConvex_faceDirB,
             _collideConvex_BtoWorld,
             scaleB,

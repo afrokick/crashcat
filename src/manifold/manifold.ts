@@ -377,6 +377,24 @@ export function manifoldBetweenTwoFaces(
 ): void {
     assert(inMaxContactDistance > 0, 'manifoldBetweenTwoFaces max contact distance must be positive');
 
+    // the rest is too large to be inlined, where a number passed to it would be a heap allocation
+    _manifoldBetweenTwoFaces_maxContactDistance[0] = inMaxContactDistance;
+    clipFacesToManifold(out, inContactPoint1, inContactPoint2, inPenetrationAxis, inShape1Face, inShape2Face);
+}
+
+/** the max contact distance of the manifold to generate, a list of one number */
+const _manifoldBetweenTwoFaces_maxContactDistance: number[] = [0.5];
+
+function clipFacesToManifold(
+    out: ContactManifold,
+    inContactPoint1: Vec3,
+    inContactPoint2: Vec3,
+    inPenetrationAxis: Vec3,
+    inShape1Face: Face,
+    inShape2Face: Face,
+): void {
+    const inMaxContactDistance = _manifoldBetweenTwoFaces_maxContactDistance[0];
+
     // reset output
     out.numContactPoints = 0;
 

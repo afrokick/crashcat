@@ -1,5 +1,6 @@
 import type { Bodies } from '../body/bodies';
 import { MotionType } from '../body/motion-type';
+import { sortIndices } from '../utils/sort-indices';
 import type { World } from '../world';
 import type { ConeConstraint } from './cone-constraint';
 import {
@@ -268,8 +269,17 @@ export function getConstraintSortFields(out: ConstraintSortFields, constraints: 
     def.getSortFields(out, constraint);
 }
 
-const _sortFieldsA = /* @__PURE__ */ createConstraintSortFields();
-const _sortFieldsB = /* @__PURE__ */ createConstraintSortFields();
+const _sortFields = /* @__PURE__ */ createConstraintSortFields();
+const _sortConstraintIds_places: number[] = [];
+const _sortConstraintIds_ids: ConstraintId[] = [];
+const _sortConstraintIds_priorities: number[] = [];
+const _sortConstraintIds_indices: number[] = [];
+
+/** whether the constraint at place a is solved before the one at place b: by priority, then constraint index */
+function isConstraintSolvedBefore(a: number, b: number, priorities: number[], indices: number[]): boolean {
+    if (priorities[a] !== priorities[b]) return priorities[a] < priorities[b];
+    return indices[a] < indices[b];
+}
 
 /**
  * sort constraint IDs for deterministic solving.
@@ -278,18 +288,26 @@ const _sortFieldsB = /* @__PURE__ */ createConstraintSortFields();
  * - 2. constraint index (for determinism when priorities equal)
  */
 export function sortConstraintIds(constraints: Constraints, constraintIds: ConstraintId[]): void {
-    constraintIds.sort((aId, bId) => {
-        getConstraintSortFields(_sortFieldsA, constraints, aId);
-        getConstraintSortFields(_sortFieldsB, constraints, bId);
+    const count = constraintIds.length;
+    if (count < 2) return;
 
-        // primary sort: priority (lower first)
-        if (_sortFieldsA.priority !== _sortFieldsB.priority) {
-            return _sortFieldsA.priority - _sortFieldsB.priority;
-        }
+    // read the sort fields once each, and sort places in the list by them
+    const places = _sortConstraintIds_places;
+    if (places.length > count) places.length = count;
+    let sorted = true;
+    for (let i = 0; i < count; i++) {
+        getConstraintSortFields(_sortFields, constraints, constraintIds[i]);
+        places[i] = i;
+        _sortConstraintIds_ids[i] = constraintIds[i];
+        _sortConstraintIds_priorities[i] = _sortFields.priority;
+        _sortConstraintIds_indices[i] = _sortFields.index;
+        if (i > 0 && isConstraintSolvedBefore(i, i - 1, _sortConstraintIds_priorities, _sortConstraintIds_indices))
+            sorted = false;
+    }
+    if (sorted) return;
 
-        // secondary sort: constraint index
-        return _sortFieldsA.index - _sortFieldsB.index;
-    });
+    sortIndices(places, isConstraintSolvedBefore, _sortConstraintIds_priorities, _sortConstraintIds_indices);
+    for (let i = 0; i < count; i++) constraintIds[i] = _sortConstraintIds_ids[places[i]];
 }
 
 /** update sleeping state for all constraints based on their connected bodies sleeping states */

@@ -78,20 +78,22 @@ export function resetAxisConstraintPart(part: AxisConstraintPart): void {
 const _acp_scaledInvInertiaA = /* @__PURE__ */ mat4.create();
 const _acp_scaledInvInertiaB = /* @__PURE__ */ mat4.create();
 
-/** calculate inverse effective mass (cached jacobian terms) */
-function calculateInverseEffectiveMass(
+/** (r × axis) · (I^-1 × (r × axis)) of body A and of body B, 0 for a body that is not dynamic */
+const _acp_angularTerms = [0, 0];
+
+/** calculate the cached jacobian terms, and each body's share of the inverse effective mass into _acp_angularTerms */
+function calculateAngularTerms(
     part: AxisConstraintPart,
     bodyA: RigidBody,
     bodyB: RigidBody,
-    invMassA: number,
-    invMassB: number,
     invInertiaA: Mat4,
     invInertiaB: Mat4,
     r1PlusU: Vec3,
     r2: Vec3,
     axis: Vec3,
-): number {
-    let invEffectiveMass = 0;
+): void {
+    _acp_angularTerms[0] = 0;
+    _acp_angularTerms[1] = 0;
 
     // the cross products are needed for every moving body (a kinematic body's angular velocity enters
     // the jacobian), the inverse inertia terms only for dynamic ones
@@ -117,9 +119,8 @@ function calculateInverseEffectiveMass(
         part.invI1_r1PlusUxAxis[1] = invInertiaA[1] * cx + invInertiaA[5] * cy + invInertiaA[9] * cz;
         part.invI1_r1PlusUxAxis[2] = invInertiaA[2] * cx + invInertiaA[6] * cy + invInertiaA[10] * cz;
 
-        // invMass + (r × axis) · (I^-1 × (r × axis))
-        invEffectiveMass +=
-            invMassA + (part.invI1_r1PlusUxAxis[0] * cx + part.invI1_r1PlusUxAxis[1] * cy + part.invI1_r1PlusUxAxis[2] * cz);
+        _acp_angularTerms[0] =
+            part.invI1_r1PlusUxAxis[0] * cx + part.invI1_r1PlusUxAxis[1] * cy + part.invI1_r1PlusUxAxis[2] * cz;
     }
 
     if (bodyB.motionType !== MotionType.STATIC) {
@@ -144,10 +145,34 @@ function calculateInverseEffectiveMass(
         part.invI2_r2xAxis[1] = invInertiaB[1] * cx + invInertiaB[5] * cy + invInertiaB[9] * cz;
         part.invI2_r2xAxis[2] = invInertiaB[2] * cx + invInertiaB[6] * cy + invInertiaB[10] * cz;
 
-        // invMass + (r × axis) · (I^-1 × (r × axis))
-        invEffectiveMass += invMassB + (part.invI2_r2xAxis[0] * cx + part.invI2_r2xAxis[1] * cy + part.invI2_r2xAxis[2] * cz);
+        _acp_angularTerms[1] = part.invI2_r2xAxis[0] * cx + part.invI2_r2xAxis[1] * cy + part.invI2_r2xAxis[2] * cz;
     }
+}
 
+/**
+ * calculate inverse effective mass (cached jacobian terms).
+ *
+ * kept small so it is inlined into its callers: a fractional number passed to or returned from a call that is not
+ * inlined is a heap allocation, so the masses and the result stay out of calculateAngularTerms' signature
+ */
+function calculateInverseEffectiveMass(
+    part: AxisConstraintPart,
+    bodyA: RigidBody,
+    bodyB: RigidBody,
+    invMassA: number,
+    invMassB: number,
+    invInertiaA: Mat4,
+    invInertiaB: Mat4,
+    r1PlusU: Vec3,
+    r2: Vec3,
+    axis: Vec3,
+): number {
+    calculateAngularTerms(part, bodyA, bodyB, invInertiaA, invInertiaB, r1PlusU, r2, axis);
+
+    // invMass + (r × axis) · (I^-1 × (r × axis))
+    let invEffectiveMass = 0;
+    if (bodyA.motionType === MotionType.DYNAMIC) invEffectiveMass += invMassA + _acp_angularTerms[0];
+    if (bodyB.motionType === MotionType.DYNAMIC) invEffectiveMass += invMassB + _acp_angularTerms[1];
     return invEffectiveMass;
 }
 
@@ -1007,6 +1032,23 @@ export function solvePositionConstraintWithMassOverride(
     C: number,
     baumgarte: number,
 ): boolean {
+    _acp_sp_terms[0] = invMassA;
+    _acp_sp_terms[1] = invMassB;
+    _acp_sp_terms[2] = C;
+    _acp_sp_terms[3] = baumgarte;
+    return solvePositionTerms(part, bodyA, bodyB, axis);
+}
+
+/** the numbers of solvePositionConstraintWithMassOverride: invMassA, invMassB, C, baumgarte */
+const _acp_sp_terms: number[] = [0.5, 0.5, 0.5, 0.5];
+
+/** the position solve itself. its numbers are in _acp_sp_terms, as each would be a heap allocation as an argument */
+function solvePositionTerms(part: AxisConstraintPart, bodyA: RigidBody, bodyB: RigidBody, axis: Vec3): boolean {
+    const invMassA = _acp_sp_terms[0];
+    const invMassB = _acp_sp_terms[1];
+    const C = _acp_sp_terms[2];
+    const baumgarte = _acp_sp_terms[3];
+
     // Only apply position constraint when the constraint is hard
     // Soft constraints (springs) use velocity bias instead
     if (C === 0 || !isActive(part) || isSpringActive(part.springPart)) {

@@ -424,8 +424,6 @@ describe('waking', () => {
 describe('sleep test', () => {
     // the default settings: time_before_sleep 0.5 s, point velocity threshold 0.03 m/s, so each test point's sphere may
     // grow to a radius of 0.03 * 0.5 m before the timer restarts
-    const TIME_BEFORE_SLEEP = 0.5;
-    const MAX_MOVEMENT = 0.03 * TIME_BEFORE_SLEEP;
     const DT = 1 / 60;
 
     /** the step on which a unit box moving at `velocity` m/s along x may first sleep, or -1 */
@@ -440,7 +438,7 @@ describe('sleep test', () => {
         resetSleepTimer(body);
         for (let step = 1; step <= maxSteps; step++) {
             body.centerOfMassPosition[0] += velocity * DT;
-            if (updateSleepState(body, DT, MAX_MOVEMENT, TIME_BEFORE_SLEEP)) return step;
+            if (updateSleepState(body, world.settings.sleeping, DT)) return step;
         }
         return -1;
     }
