@@ -151,6 +151,24 @@ export function placeBodies(bodyA: RigidBody, bodyB: RigidBody): Placements {
     return placements;
 }
 
+/** write the placements of a whole shape on its own and of a body with its whole shape */
+export function placeShapeAndBody(position: Vec3, quaternion: Quat, scale: Vec3, body: RigidBody): Placements {
+    placements[0] = EMPTY_SUB_SHAPE_ID;
+    placements[1] = 0;
+    placements[2] = position[0];
+    placements[3] = position[1];
+    placements[4] = position[2];
+    placements[5] = quaternion[0];
+    placements[6] = quaternion[1];
+    placements[7] = quaternion[2];
+    placements[8] = quaternion[3];
+    placements[9] = scale[0];
+    placements[10] = scale[1];
+    placements[11] = scale[2];
+    placeBody(PLACEMENT_B, body);
+    return placements;
+}
+
 function placeBody(offset: number, body: RigidBody): void {
     const position = body.position;
     const quaternion = body.quaternion;

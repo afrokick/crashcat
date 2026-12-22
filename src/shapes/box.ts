@@ -1,4 +1,4 @@
-import { mat4, quat, type Vec3, vec3 } from 'math';
+import { mat4, type Vec3, vec3 } from 'math';
 import { type Box3, box3 } from 'math/shapes';
 import type { MassProperties } from '../body/mass-properties';
 import * as massProperties from '../body/mass-properties';
@@ -10,11 +10,14 @@ import { createCollidePointHit } from '../collision/collide-point-vs-shape';
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape';
 import { createCollideShapeHit, reversedCollideShapeVsShape } from '../collision/collide-shape-vs-shape';
 import { type Placements, placedCollideFn } from '../collision/placed-collide';
+import { localPoint, localRay, type PlacedQuery, placedCastRayFn, placedCollidePointFn } from '../collision/placed-query';
 import { DEFAULT_CONVEX_RADIUS, setBoxSupport } from '../collision/support';
 import { assert } from '../utils/assert';
 import { transformFaceWithMat4RotationTranslation } from '../utils/face';
 import * as convex from './convex';
 import {
+    type CastRayVsShapeFn,
+    type CollidePointVsShapeFn,
     type CollideShapeVsShapeFn,
     DEFAULT_SHAPE_DENSITY,
     defineShape,
@@ -107,6 +110,9 @@ export function update(shape: BoxShape): void {
 /* shape def */
 
 const _computeBoxMassProperties_fullExtents = /* @__PURE__ */ vec3.create();
+
+export const castRayVsBox: CastRayVsShapeFn<BoxShape> = /* @__PURE__ */ placedCastRayFn(castRayVsBoxPlaced);
+const collidePointVsBox: CollidePointVsShapeFn<BoxShape> = /* @__PURE__ */ placedCollidePointFn(collidePointVsBoxPlaced);
 
 export const def = /* @__PURE__ */ (() =>
     defineShape<BoxShape>({
@@ -530,7 +536,6 @@ function getInnerRadius(shape: BoxShape): number {
 
 /* cast ray */
 
-const _castRayVsBox_invQuat = /* @__PURE__ */ quat.create();
 const _castRayVsBox_origin = /* @__PURE__ */ vec3.create();
 const _castRayVsBox_dir = /* @__PURE__ */ vec3.create();
 const _castRayVsBox_hit = /* @__PURE__ */ createCastRayHit();
@@ -542,40 +547,16 @@ const _castRayVsBox_hit = /* @__PURE__ */ createCastRayHit();
  * exact rather than iterated to a 1e-3 tolerance. Reporting follows jolt's BoxShape::CastRay: the entry
  * hit behind the treatConvexAsSolid gate, and the exit hit when collideWithBackfacesConvex is set.
  */
-export function castRayVsBox(
-    collector: CastRayCollector,
-    settings: CastRaySettings,
-    originX: number,
-    originY: number,
-    originZ: number,
-    directionX: number,
-    directionY: number,
-    directionZ: number,
-    length: number,
-    shape: BoxShape,
-    subShapeId: number,
-    _subShapeIdBits: number,
-    posX: number,
-    posY: number,
-    posZ: number,
-    quatX: number,
-    quatY: number,
-    quatZ: number,
-    quatW: number,
-    scaleX: number,
-    scaleY: number,
-    scaleZ: number,
-): void {
+function castRayVsBoxPlaced(collector: CastRayCollector, settings: CastRaySettings, shape: BoxShape, ray: PlacedQuery): void {
+    const subShapeId = ray[0];
+    // biome-ignore format: pretty
+    const scaleX = ray[9], scaleY = ray[10], scaleZ = ray[11];
+    const length = ray[18];
+
     // transform the ray into the box's rotation-local frame (translation + rotation removed). scale
     // is folded into the half extents below rather than inverted out of the ray — matching the gjk
     // path's convention, so the geometry is identical.
-    quat.set(_castRayVsBox_invQuat, quatX, quatY, quatZ, quatW);
-    quat.conjugate(_castRayVsBox_invQuat, _castRayVsBox_invQuat);
-
-    vec3.set(_castRayVsBox_origin, originX - posX, originY - posY, originZ - posZ);
-    vec3.transformQuat(_castRayVsBox_origin, _castRayVsBox_origin, _castRayVsBox_invQuat);
-    vec3.set(_castRayVsBox_dir, directionX, directionY, directionZ);
-    vec3.transformQuat(_castRayVsBox_dir, _castRayVsBox_dir, _castRayVsBox_invQuat);
+    localRay(_castRayVsBox_origin, _castRayVsBox_dir, ray);
 
     const ox = _castRayVsBox_origin[0];
     const oy = _castRayVsBox_origin[1];
@@ -694,39 +675,20 @@ export function castRayVsBox(
 /* collide point */
 
 const _collidePointVsBox_posB = /* @__PURE__ */ vec3.create();
-const _collidePointVsBox_quatB = /* @__PURE__ */ quat.create();
 const _collidePointVsBox_hit = /* @__PURE__ */ createCollidePointHit();
 
-function collidePointVsBox(
+function collidePointVsBoxPlaced(
     collector: CollidePointCollector,
     _settings: CollidePointSettings,
-    pointX: number,
-    pointY: number,
-    pointZ: number,
     shapeB: BoxShape,
-    subShapeIdB: number,
-    _subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    point: PlacedQuery,
 ): void {
-    // transform point to box's local space
-    const localX = pointX - posBX;
-    const localY = pointY - posBY;
-    const localZ = pointZ - posBZ;
+    const subShapeIdB = point[0];
+    // biome-ignore format: pretty
+    const scaleBX = point[9], scaleBY = point[10], scaleBZ = point[11];
 
-    // rotate point by inverse of box rotation
-    quat.set(_collidePointVsBox_quatB, quatBX, quatBY, quatBZ, quatBW);
-    quat.conjugate(_collidePointVsBox_quatB, _collidePointVsBox_quatB);
-    vec3.set(_collidePointVsBox_posB, localX, localY, localZ);
-    vec3.transformQuat(_collidePointVsBox_posB, _collidePointVsBox_posB, _collidePointVsBox_quatB);
+    // transform point to box's local space
+    localPoint(_collidePointVsBox_posB, point);
 
     // apply accumulated scale to half extents
     const scaledHalfX = shapeB.halfExtents[0] * Math.abs(scaleBX);

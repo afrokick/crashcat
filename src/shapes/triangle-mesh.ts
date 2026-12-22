@@ -48,6 +48,14 @@ import {
     stepSupportsGJK,
 } from '../collision/penetration';
 import { PLACEMENT_B, type Placements, placedCollideFn, readPlacement } from '../collision/placed-collide';
+import {
+    localPoint,
+    localRay,
+    PLACED_RAY_LENGTH,
+    type PlacedQuery,
+    placedCastRayFn,
+    placedCollidePointFn,
+} from '../collision/placed-query';
 import { createSimplex } from '../collision/simplex';
 import { FEATURE_TO_ACTIVE_EDGES, rayCylinder, raySphereFromOrigin } from '../collision/sphere-triangle';
 import { createSupport, SupportFunctionMode, setTriangleSupport } from '../collision/support';
@@ -55,6 +63,8 @@ import { createClosestPointOnTriangleResult, getClosestPointOnTriangle } from '.
 import { assert } from '../utils/assert';
 import { isScaleInsideOut, transformFaceWithMat4RotationTranslation, transformFaceWithMat4Scale } from '../utils/face';
 import {
+    type CastRayVsShapeFn,
+    type CollidePointVsShapeFn,
     type CollideShapeVsShapeFn,
     defineShape,
     getShapeSupportingFace,
@@ -158,6 +168,10 @@ const _getSupportingFace_a = /* @__PURE__ */ vec3.create();
 const _getSupportingFace_b = /* @__PURE__ */ vec3.create();
 const _getSupportingFace_c = /* @__PURE__ */ vec3.create();
 
+const castRayVsTriangleMesh: CastRayVsShapeFn<TriangleMeshShape> = /* @__PURE__ */ placedCastRayFn(castRayVsTriangleMeshPlaced);
+const collidePointVsTriangleMesh: CollidePointVsShapeFn<TriangleMeshShape> =
+    /* @__PURE__ */ placedCollidePointFn(collidePointVsTriangleMeshPlaced);
+
 export const def = /* @__PURE__ */ (() =>
     defineShape<TriangleMeshShape>({
         type: ShapeType.TRIANGLE_MESH,
@@ -260,7 +274,6 @@ function getSupportingFace(ioResult: SupportingFaceResult, _direction: Vec3, sha
 
 /* cast ray */
 
-const _castRayVsTriangleMesh_quat = /* @__PURE__ */ quat.create();
 const _castRayVsTriangleMesh_invQuat = /* @__PURE__ */ quat.create();
 const _castRayVsTriangleMesh_ray = /* @__PURE__ */ createPreparedRay();
 const _castRayVsTriangleMesh_hitResult = /* @__PURE__ */ createRayIntersectsTriangleResult();
@@ -269,51 +282,28 @@ const _castRayVsTriangleMesh_stackDist: number[] = [];
 const _castRayVsTriangleMesh_hit = /* @__PURE__ */ createCastRayHit();
 const _castRayVsTriangleMesh_subShapeIdBuilder = /* @__PURE__ */ subShape.builder();
 
-function castRayVsTriangleMesh(
+function castRayVsTriangleMeshPlaced(
     collector: CastRayCollector,
     settings: CastRaySettings,
-    originX: number,
-    originY: number,
-    originZ: number,
-    directionX: number,
-    directionY: number,
-    directionZ: number,
-    length: number,
     shape: TriangleMeshShape,
-    subShapeId: number,
-    subShapeIdBits: number,
-    posX: number,
-    posY: number,
-    posZ: number,
-    quatX: number,
-    quatY: number,
-    quatZ: number,
-    quatW: number,
-    scaleX: number,
-    scaleY: number,
-    scaleZ: number,
+    ray: PlacedQuery,
 ): void {
     // transform the ray into the mesh's unscaled local space: rigid inverse, then divide origin and
     // direction by the scale. the bvh and the vertices are unscaled, so nothing is scaled per
     // triangle; the hit parameter t is unchanged by rescaling origin and direction together, so the
     // fraction needs no correction either (jolt: ScaledShape::CastRay)
-    const ray = _castRayVsTriangleMesh_ray;
-    const localOrigin = ray.origin;
-    const localDirection = ray.direction;
-    quat.set(_castRayVsTriangleMesh_quat, quatX, quatY, quatZ, quatW);
-    quat.conjugate(_castRayVsTriangleMesh_invQuat, _castRayVsTriangleMesh_quat);
-    vec3.set(localOrigin, originX - posX, originY - posY, originZ - posZ);
-    vec3.transformQuat(localOrigin, localOrigin, _castRayVsTriangleMesh_invQuat);
-    vec3.set(localDirection, directionX, directionY, directionZ);
-    vec3.transformQuat(localDirection, localDirection, _castRayVsTriangleMesh_invQuat);
-    localOrigin[0] /= scaleX;
-    localOrigin[1] /= scaleY;
-    localOrigin[2] /= scaleZ;
-    localDirection[0] /= scaleX;
-    localDirection[1] /= scaleY;
-    localDirection[2] /= scaleZ;
-    ray.length = length;
-    castLocalRayVsTriangleMesh(collector, settings, shape, subShapeId, subShapeIdBits);
+    const meshRay = _castRayVsTriangleMesh_ray;
+    const localOrigin = meshRay.origin;
+    const localDirection = meshRay.direction;
+    localRay(localOrigin, localDirection, ray);
+    localOrigin[0] /= ray[9];
+    localOrigin[1] /= ray[10];
+    localOrigin[2] /= ray[11];
+    localDirection[0] /= ray[9];
+    localDirection[1] /= ray[10];
+    localDirection[2] /= ray[11];
+    meshRay.length = ray[PLACED_RAY_LENGTH];
+    castLocalRayVsTriangleMesh(collector, settings, shape, ray);
 }
 
 /**
@@ -338,17 +328,24 @@ export function castRayVsTriangleMeshBody(
     vec3.transformQuat(localOrigin, localOrigin, _castRayVsTriangleMesh_invQuat);
     vec3.transformQuat(localDirection, direction, _castRayVsTriangleMesh_invQuat);
     ray.length = length;
-    castLocalRayVsTriangleMesh(collector, settings, shape, EMPTY_SUB_SHAPE_ID, 0);
+    castLocalRayVsTriangleMesh(collector, settings, shape, _wholeMesh);
 }
 
-/** walks the bvh with the ray already in the mesh's unscaled local space, in _castRayVsTriangleMesh_ray */
+/** the sub shape id of a mesh that is not nested in another shape */
+const _wholeMesh: PlacedQuery = [EMPTY_SUB_SHAPE_ID, 0];
+
+/**
+ * walks the bvh with the ray already in the mesh's unscaled local space, in _castRayVsTriangleMesh_ray.
+ * only the mesh's sub shape id is read from the query
+ */
 function castLocalRayVsTriangleMesh(
     collector: CastRayCollector,
     settings: CastRaySettings,
     shape: TriangleMeshShape,
-    subShapeId: number,
-    subShapeIdBits: number,
+    query: PlacedQuery,
 ): void {
+    // biome-ignore format: pretty
+    const subShapeId = query[0], subShapeIdBits = query[1];
     const buffer = shape.bvh.buffer;
     const meshData = shape.data;
 
@@ -525,46 +522,22 @@ const _collidePointVsTriangleMesh_castRaySettings = /* @__PURE__ */ (() => {
     return s;
 })();
 
-const _collidePointVsTriangleMesh_quatB = /* @__PURE__ */ quat.create();
 const _collidePointVsTriangleMesh_localPoint = /* @__PURE__ */ vec3.create();
 const _collidePointVsTriangleMesh_aabbSize = /* @__PURE__ */ vec3.create();
 const _collidePointVsTriangleMesh_popResult = /* @__PURE__ */ subShape.popResult();
 const _collidePointHit = /* @__PURE__ */ createCollidePointHit();
 
-function collidePointVsTriangleMesh(
+function collidePointVsTriangleMeshPlaced(
     collector: CollidePointCollector,
     _settings: CollidePointSettings,
-    pointX: number,
-    pointY: number,
-    pointZ: number,
     shapeB: TriangleMeshShape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    point: PlacedQuery,
 ): void {
-    // transform point to mesh's local space
-    const localX = pointX - posBX;
-    const localY = pointY - posBY;
-    const localZ = pointZ - posBZ;
+    // biome-ignore format: pretty
+    const scaleBX = point[9], scaleBY = point[10], scaleBZ = point[11];
 
-    // apply inverse rotation
-    quat.set(_collidePointVsTriangleMesh_quatB, quatBX, quatBY, quatBZ, quatBW);
-    quat.conjugate(_collidePointVsTriangleMesh_quatB, _collidePointVsTriangleMesh_quatB);
-    vec3.set(_collidePointVsTriangleMesh_localPoint, localX, localY, localZ);
-    vec3.transformQuat(
-        _collidePointVsTriangleMesh_localPoint,
-        _collidePointVsTriangleMesh_localPoint,
-        _collidePointVsTriangleMesh_quatB,
-    );
+    // transform point to mesh's local space
+    localPoint(_collidePointVsTriangleMesh_localPoint, point);
 
     // apply inverse scale
     const invScaleX = 1.0 / scaleBX;
@@ -594,24 +567,12 @@ function collidePointVsTriangleMesh(
     hitCountCollector.reset();
     hitCountCollector.bodyIdB = collector.bodyIdB;
 
-    // cast ray through mesh, counting all triangle intersections
-    // pass ray components directly from the local point and direction
-    // biome-ignore format: readability
-    castRayVsTriangleMesh(
-        hitCountCollector,
-        _collidePointVsTriangleMesh_castRaySettings,
-        _collidePointVsTriangleMesh_localPoint[0],
-        _collidePointVsTriangleMesh_localPoint[1],
-        _collidePointVsTriangleMesh_localPoint[2],
-        0, 1, 0,    // direction: +Y axis
-        rayLength,
-        shapeB,
-        subShapeIdB,
-        subShapeIdBitsB,
-        0, 0, 0,    // mesh is already in local space
-        0, 0, 0, 1, // identity rotation
-        1, 1, 1,    // no additional scale
-    );
+    // cast ray through mesh, counting all triangle intersections. the point is in the mesh's space already
+    const ray = _castRayVsTriangleMesh_ray;
+    vec3.copy(ray.origin, _collidePointVsTriangleMesh_localPoint);
+    vec3.set(ray.direction, 0, 1, 0);
+    ray.length = rayLength;
+    castLocalRayVsTriangleMesh(hitCountCollector, _collidePointVsTriangleMesh_castRaySettings, shapeB, point);
 
     // apply odd-even rule (Jordan curve theorem)
     // odd number of hits = point is inside

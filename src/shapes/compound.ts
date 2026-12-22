@@ -9,8 +9,21 @@ import { FLT_MIN, rayFractionToBox3, safeReciprocal } from '../collision/cast-ut
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape';
 import { collidePlaced, PLACEMENT_B, type Placements, placedCollideFn } from '../collision/placed-collide';
+import {
+    castPlacedRay,
+    collidePlacedPoint,
+    localPoint,
+    localRay,
+    PLACED_QUERY,
+    type PlacedQuery,
+    placedCastRayFn,
+    placedCollidePointFn,
+    placeSubShape,
+} from '../collision/placed-query';
 import { assert } from '../utils/assert';
 import {
+    type CastRayVsShapeFn,
+    type CollidePointVsShapeFn,
     type CollideShapeVsShapeFn,
     collisionDispatch,
     defineShape,
@@ -303,6 +316,10 @@ const _getSupportingFace_localDirection = /* @__PURE__ */ vec3.create();
 
 const _getSubShapeTransformedShape_childPosition = /* @__PURE__ */ vec3.create();
 
+const castRayVsCompound: CastRayVsShapeFn<CompoundShape> = /* @__PURE__ */ placedCastRayFn(castRayVsCompoundPlaced);
+const collidePointVsCompound: CollidePointVsShapeFn<CompoundShape> =
+    /* @__PURE__ */ placedCollidePointFn(collidePointVsCompoundPlaced);
+
 export const def = /* @__PURE__ */ (() =>
     defineShape<CompoundShape>({
         type: ShapeType.COMPOUND,
@@ -503,45 +520,39 @@ const _castRayVsCompound_worldPos = /* @__PURE__ */ vec3.create();
 const _castRayVsCompound_worldRot = /* @__PURE__ */ quat.create();
 const _castRayVsCompound_transformedTranslation = /* @__PURE__ */ vec3.create();
 const _castRayVsCompound_subShapeIdBuilder = /* @__PURE__ */ subShape.builder();
-const _castRayVsCompound_invQuat = /* @__PURE__ */ quat.create();
-const _castRayVsCompound_local = /* @__PURE__ */ vec3.create();
+const _castRayVsCompound_localOrigin = /* @__PURE__ */ vec3.create();
+const _castRayVsCompound_localDirection = /* @__PURE__ */ vec3.create();
 
-function castRayVsCompound(
+function castRayVsCompoundPlaced(
     collector: CastRayCollector,
     settings: CastRaySettings,
-    originX: number,
-    originY: number,
-    originZ: number,
-    directionX: number,
-    directionY: number,
-    directionZ: number,
-    length: number,
     shape: CompoundShape,
-    subShapeId: number,
-    subShapeIdBits: number,
-    posX: number,
-    posY: number,
-    posZ: number,
-    quatX: number,
-    quatY: number,
-    quatZ: number,
-    quatW: number,
-    scaleX: number,
-    scaleY: number,
-    scaleZ: number,
+    ray: PlacedQuery,
 ): void {
+    // biome-ignore format: pretty
+    const subShapeId = ray[0], subShapeIdBits = ray[1];
+    // biome-ignore format: pretty
+    const posX = ray[2], posY = ray[3], posZ = ray[4];
+    // biome-ignore format: pretty
+    const quatX = ray[5], quatY = ray[6], quatZ = ray[7], quatW = ray[8];
+    // biome-ignore format: pretty
+    const scaleX = ray[9], scaleY = ray[10], scaleZ = ray[11];
+    // biome-ignore format: pretty
+    const originX = ray[12], originY = ray[13], originZ = ray[14];
+    // biome-ignore format: pretty
+    const directionX = ray[15], directionY = ray[16], directionZ = ray[17];
+    const length = ray[18];
+
     // the ray in the compound's unscaled space, where the child bounds are
-    const invQuat = quat.set(_castRayVsCompound_invQuat, -quatX, -quatY, -quatZ, quatW);
-    const local = vec3.set(_castRayVsCompound_local, originX - posX, originY - posY, originZ - posZ);
-    vec3.transformQuat(local, local, invQuat);
-    const localOriginX = local[0] / scaleX;
-    const localOriginY = local[1] / scaleY;
-    const localOriginZ = local[2] / scaleZ;
-    vec3.set(local, directionX, directionY, directionZ);
-    vec3.transformQuat(local, local, invQuat);
-    const invDispX = safeReciprocal((local[0] / scaleX) * length);
-    const invDispY = safeReciprocal((local[1] / scaleY) * length);
-    const invDispZ = safeReciprocal((local[2] / scaleZ) * length);
+    const localOrigin = _castRayVsCompound_localOrigin;
+    const localDirection = _castRayVsCompound_localDirection;
+    localRay(localOrigin, localDirection, ray);
+    const localOriginX = localOrigin[0] / scaleX;
+    const localOriginY = localOrigin[1] / scaleY;
+    const localOriginZ = localOrigin[2] / scaleZ;
+    const invDispX = safeReciprocal((localDirection[0] / scaleX) * length);
+    const invDispY = safeReciprocal((localDirection[1] / scaleY) * length);
+    const invDispZ = safeReciprocal((localDirection[2] / scaleZ) * length);
     const childBounds = shape.childBounds;
 
     for (let childIndex = 0; childIndex < shape.children.length; childIndex++) {
@@ -575,7 +586,10 @@ function castRayVsCompound(
 
         // accumulate transform
         vec3.set(_castRayVsCompound_pos, posX, posY, posZ);
-        quat.set(_castRayVsCompound_quat, quatX, quatY, quatZ, quatW);
+        _castRayVsCompound_quat[0] = quatX;
+        _castRayVsCompound_quat[1] = quatY;
+        _castRayVsCompound_quat[2] = quatZ;
+        _castRayVsCompound_quat[3] = quatW;
         vec3.set(
             _castRayVsCompound_transformedTranslation,
             child.position[0] * scaleX,
@@ -591,31 +605,21 @@ function castRayVsCompound(
         quat.multiply(_castRayVsCompound_worldRot, _castRayVsCompound_quat, child.quaternion);
         const childScale = transformScale(_childScale, child.quaternion, scaleX, scaleY, scaleZ);
 
-        const childShapeDef = shapeDefs[child.shape.type];
-        childShapeDef.castRay(
-            collector,
-            settings,
-            originX,
-            originY,
-            originZ,
-            directionX,
-            directionY,
-            directionZ,
-            length,
-            child.shape,
-            _castRayVsCompound_subShapeIdBuilder.value,
-            _castRayVsCompound_subShapeIdBuilder.currentBit,
-            _castRayVsCompound_worldPos[0],
-            _castRayVsCompound_worldPos[1],
-            _castRayVsCompound_worldPos[2],
-            _castRayVsCompound_worldRot[0],
-            _castRayVsCompound_worldRot[1],
-            _castRayVsCompound_worldRot[2],
-            _castRayVsCompound_worldRot[3],
-            childScale[0],
-            childScale[1],
-            childScale[2],
+        placeSubShape(
+            ray,
+            _castRayVsCompound_subShapeIdBuilder,
+            _castRayVsCompound_worldPos,
+            _castRayVsCompound_worldRot,
+            childScale,
         );
+        ray[PLACED_QUERY] = originX;
+        ray[PLACED_QUERY + 1] = originY;
+        ray[PLACED_QUERY + 2] = originZ;
+        ray[PLACED_QUERY + 3] = directionX;
+        ray[PLACED_QUERY + 4] = directionY;
+        ray[PLACED_QUERY + 5] = directionZ;
+        ray[PLACED_QUERY + 6] = length;
+        castPlacedRay(collector, settings, child.shape, ray);
     }
 }
 
@@ -627,36 +631,31 @@ const _collidePointVsCompound_transformedTranslation = /* @__PURE__ */ vec3.crea
 const _collidePointVsCompound_worldPos = /* @__PURE__ */ vec3.create();
 const _collidePointVsCompound_worldRot = /* @__PURE__ */ quat.create();
 const _collidePointVsCompound_subShapeIdBuilder = /* @__PURE__ */ subShape.builder();
-const _collidePointVsCompound_invQuatB = /* @__PURE__ */ quat.create();
 const _collidePointVsCompound_localPoint = /* @__PURE__ */ vec3.create();
 
-function collidePointVsCompound(
+function collidePointVsCompoundPlaced(
     collector: CollidePointCollector,
     settings: CollidePointSettings,
-    pointX: number,
-    pointY: number,
-    pointZ: number,
     shapeB: CompoundShape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    point: PlacedQuery,
 ): void {
+    // biome-ignore format: pretty
+    const subShapeIdB = point[0], subShapeIdBitsB = point[1];
+    // biome-ignore format: pretty
+    const posBX = point[2], posBY = point[3], posBZ = point[4];
+    // biome-ignore format: pretty
+    const quatBX = point[5], quatBY = point[6], quatBZ = point[7], quatBW = point[8];
+    // biome-ignore format: pretty
+    const scaleBX = point[9], scaleBY = point[10], scaleBZ = point[11];
+    // biome-ignore format: pretty
+    const pointX = point[12], pointY = point[13], pointZ = point[14];
+
     // the point in the compound's unscaled space, where the child bounds are
-    const invQuatB = quat.set(_collidePointVsCompound_invQuatB, -quatBX, -quatBY, -quatBZ, quatBW);
-    const localPoint = vec3.set(_collidePointVsCompound_localPoint, pointX - posBX, pointY - posBY, pointZ - posBZ);
-    vec3.transformQuat(localPoint, localPoint, invQuatB);
-    const localPointX = localPoint[0] / scaleBX;
-    const localPointY = localPoint[1] / scaleBY;
-    const localPointZ = localPoint[2] / scaleBZ;
+    const local = _collidePointVsCompound_localPoint;
+    localPoint(local, point);
+    const localPointX = local[0] / scaleBX;
+    const localPointY = local[1] / scaleBY;
+    const localPointZ = local[2] / scaleBZ;
     const childBounds = shapeB.childBounds;
 
     for (let childIndex = 0; childIndex < shapeB.children.length; childIndex++) {
@@ -690,7 +689,10 @@ function collidePointVsCompound(
 
         // accumulate transform
         vec3.set(_collidePointVsCompound_posB, posBX, posBY, posBZ);
-        quat.set(_collidePointVsCompound_quatB, quatBX, quatBY, quatBZ, quatBW);
+        _collidePointVsCompound_quatB[0] = quatBX;
+        _collidePointVsCompound_quatB[1] = quatBY;
+        _collidePointVsCompound_quatB[2] = quatBZ;
+        _collidePointVsCompound_quatB[3] = quatBW;
         vec3.set(
             _collidePointVsCompound_transformedTranslation,
             child.position[0] * scaleBX,
@@ -706,27 +708,17 @@ function collidePointVsCompound(
         quat.multiply(_collidePointVsCompound_worldRot, _collidePointVsCompound_quatB, child.quaternion);
         const childScale = transformScale(_childScale, child.quaternion, scaleBX, scaleBY, scaleBZ);
 
-        const childShapeDef = shapeDefs[child.shape.type];
-        childShapeDef.collidePoint(
-            collector,
-            settings,
-            pointX,
-            pointY,
-            pointZ,
-            child.shape,
-            _collidePointVsCompound_subShapeIdBuilder.value,
-            _collidePointVsCompound_subShapeIdBuilder.currentBit,
-            _collidePointVsCompound_worldPos[0],
-            _collidePointVsCompound_worldPos[1],
-            _collidePointVsCompound_worldPos[2],
-            _collidePointVsCompound_worldRot[0],
-            _collidePointVsCompound_worldRot[1],
-            _collidePointVsCompound_worldRot[2],
-            _collidePointVsCompound_worldRot[3],
-            childScale[0],
-            childScale[1],
-            childScale[2],
+        placeSubShape(
+            point,
+            _collidePointVsCompound_subShapeIdBuilder,
+            _collidePointVsCompound_worldPos,
+            _collidePointVsCompound_worldRot,
+            childScale,
         );
+        point[PLACED_QUERY] = pointX;
+        point[PLACED_QUERY + 1] = pointY;
+        point[PLACED_QUERY + 2] = pointZ;
+        collidePlacedPoint(collector, settings, child.shape, point);
     }
 }
 

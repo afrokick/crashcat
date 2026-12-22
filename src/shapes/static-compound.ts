@@ -9,9 +9,22 @@ import { FLT_MIN, rayDistanceToBox3, rayFractionToBox3, rayHitsBox3, safeRecipro
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape';
 import { collidePlaced, type Placements, placedCollideFn } from '../collision/placed-collide';
+import {
+    castPlacedRay,
+    collidePlacedPoint,
+    localPoint,
+    localRay,
+    PLACED_QUERY,
+    type PlacedQuery,
+    placedCastRayFn,
+    placedCollidePointFn,
+    placeSubShape,
+} from '../collision/placed-query';
 import { assert } from '../utils/assert';
 import type { CompoundShapeChild } from './compound';
 import {
+    type CastRayVsShapeFn,
+    type CollidePointVsShapeFn,
     type CollideShapeVsShapeFn,
     collisionDispatch,
     defineShape,
@@ -155,6 +168,9 @@ export function update(shape: StaticCompoundShape): void {
     computeCenterOfMass(shape.centerOfMass, shape);
     shape.volume = computeVolume(shape);
 }
+
+const castRay: CastRayVsShapeFn<StaticCompoundShape> = /* @__PURE__ */ placedCastRayFn(castRayPlaced);
+const collidePoint: CollidePointVsShapeFn<StaticCompoundShape> = /* @__PURE__ */ placedCollidePointFn(collidePointPlaced);
 
 export const def = /* @__PURE__ */ (() =>
     defineShape<StaticCompoundShape>({
@@ -362,7 +378,6 @@ const _castRayVsStaticCompound_stackDist: number[] = [];
 
 const _castRayVsStaticCompound_pos = /* @__PURE__ */ vec3.create();
 const _castRayVsStaticCompound_quat = /* @__PURE__ */ quat.create();
-const _castRayVsStaticCompound_invQuat = /* @__PURE__ */ quat.create();
 
 const _castRayVsStaticCompound_localRayOrigin = /* @__PURE__ */ vec3.create();
 const _castRayVsStaticCompound_localRayDir = /* @__PURE__ */ vec3.create();
@@ -376,60 +391,34 @@ const _castRayVsStaticCompound_subShapeIdBuilder = /* @__PURE__ */ subShape.buil
 // the walk's stack top: a static compound nested in this one walks the same stack above it
 let _castRayVsStaticCompound_stackTop = 0;
 
-function castRay(
+function castRayPlaced(
     collector: CastRayCollector,
     settings: CastRaySettings,
-    originX: number,
-    originY: number,
-    originZ: number,
-    directionX: number,
-    directionY: number,
-    directionZ: number,
-    length: number,
     shape: StaticCompoundShape,
-    subShapeId: number,
-    subShapeIdBits: number,
-    posX: number,
-    posY: number,
-    posZ: number,
-    quatX: number,
-    quatY: number,
-    quatZ: number,
-    quatW: number,
-    scaleX: number,
-    scaleY: number,
-    scaleZ: number,
+    ray: PlacedQuery,
 ): void {
+    // biome-ignore format: pretty
+    const subShapeId = ray[0], subShapeIdBits = ray[1];
+    // biome-ignore format: pretty
+    const posX = ray[2], posY = ray[3], posZ = ray[4];
+    // biome-ignore format: pretty
+    const quatX = ray[5], quatY = ray[6], quatZ = ray[7], quatW = ray[8];
+    // biome-ignore format: pretty
+    const scaleX = ray[9], scaleY = ray[10], scaleZ = ray[11];
+    // biome-ignore format: pretty
+    const originX = ray[12], originY = ray[13], originZ = ray[14];
+    // biome-ignore format: pretty
+    const directionX = ray[15], directionY = ray[16], directionZ = ray[17];
+    const length = ray[18];
+
     const buffer = shape.bvh.buffer;
 
     if (buffer.length === 0) {
         return;
     }
 
-    vec3.set(_castRayVsStaticCompound_pos, posX, posY, posZ);
-    quat.set(_castRayVsStaticCompound_quat, quatX, quatY, quatZ, quatW);
-
     // transform ray from world space to compound local space
-    quat.conjugate(_castRayVsStaticCompound_invQuat, _castRayVsStaticCompound_quat);
-
-    // set ray origin from parameters
-    vec3.set(_castRayVsStaticCompound_localRayOrigin, originX, originY, originZ);
-    // transform ray origin: (origin - position) rotated by inverse quaternion
-    vec3.subtract(_castRayVsStaticCompound_localRayOrigin, _castRayVsStaticCompound_localRayOrigin, _castRayVsStaticCompound_pos);
-    vec3.transformQuat(
-        _castRayVsStaticCompound_localRayOrigin,
-        _castRayVsStaticCompound_localRayOrigin,
-        _castRayVsStaticCompound_invQuat,
-    );
-
-    // set ray direction from parameters
-    vec3.set(_castRayVsStaticCompound_localRayDir, directionX, directionY, directionZ);
-    // transform ray direction: direction rotated by inverse quaternion
-    vec3.transformQuat(
-        _castRayVsStaticCompound_localRayDir,
-        _castRayVsStaticCompound_localRayDir,
-        _castRayVsStaticCompound_invQuat,
-    );
+    localRay(_castRayVsStaticCompound_localRayOrigin, _castRayVsStaticCompound_localRayDir, ray);
 
     // walk the bvh in the compound's unscaled local space; the entry fractions are unchanged by it
     const localOriginX = _castRayVsStaticCompound_localRayOrigin[0] / scaleX;
@@ -513,31 +502,21 @@ function castRay(
                 quat.multiply(_castRayVsStaticCompound_worldRot, _castRayVsStaticCompound_quat, child.quaternion);
                 const childScale = transformScale(_childScale, child.quaternion, scaleX, scaleY, scaleZ);
 
-                const childShapeDef = shapeDefs[child.shape.type];
-                childShapeDef.castRay(
-                    collector,
-                    settings,
-                    originX,
-                    originY,
-                    originZ,
-                    directionX,
-                    directionY,
-                    directionZ,
-                    length,
-                    child.shape,
-                    _castRayVsStaticCompound_subShapeIdBuilder.value,
-                    _castRayVsStaticCompound_subShapeIdBuilder.currentBit,
-                    _castRayVsStaticCompound_worldPos[0],
-                    _castRayVsStaticCompound_worldPos[1],
-                    _castRayVsStaticCompound_worldPos[2],
-                    _castRayVsStaticCompound_worldRot[0],
-                    _castRayVsStaticCompound_worldRot[1],
-                    _castRayVsStaticCompound_worldRot[2],
-                    _castRayVsStaticCompound_worldRot[3],
-                    childScale[0],
-                    childScale[1],
-                    childScale[2],
+                placeSubShape(
+                    ray,
+                    _castRayVsStaticCompound_subShapeIdBuilder,
+                    _castRayVsStaticCompound_worldPos,
+                    _castRayVsStaticCompound_worldRot,
+                    childScale,
                 );
+                ray[PLACED_QUERY] = originX;
+                ray[PLACED_QUERY + 1] = originY;
+                ray[PLACED_QUERY + 2] = originZ;
+                ray[PLACED_QUERY + 3] = directionX;
+                ray[PLACED_QUERY + 4] = directionY;
+                ray[PLACED_QUERY + 5] = directionZ;
+                ray[PLACED_QUERY + 6] = length;
+                castPlacedRay(collector, settings, child.shape, ray);
 
                 earlyOut = collector.earlyOutFraction;
             }
@@ -615,7 +594,6 @@ const _collidePointVsStaticCompound_stackNodes: number[] = [];
 
 const _collidePointVsStaticCompound_posB = /* @__PURE__ */ vec3.create();
 const _collidePointVsStaticCompound_quatB = /* @__PURE__ */ quat.create();
-const _collidePointVsStaticCompound_invQuatB = /* @__PURE__ */ quat.create();
 
 const _collidePointVsStaticCompound_localPoint = /* @__PURE__ */ vec3.create();
 
@@ -628,41 +606,28 @@ const _collidePointVsStaticCompound_subShapeIdBuilder = /* @__PURE__ */ subShape
 // the walk's stack top: a static compound nested in this one walks the same stack above it
 let _collidePointVsStaticCompound_stackTop = 0;
 
-function collidePoint(
+function collidePointPlaced(
     collector: CollidePointCollector,
     settings: CollidePointSettings,
-    pointX: number,
-    pointY: number,
-    pointZ: number,
     shapeB: StaticCompoundShape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    point: PlacedQuery,
 ): void {
+    // biome-ignore format: pretty
+    const subShapeIdB = point[0], subShapeIdBitsB = point[1];
+    // biome-ignore format: pretty
+    const posBX = point[2], posBY = point[3], posBZ = point[4];
+    // biome-ignore format: pretty
+    const quatBX = point[5], quatBY = point[6], quatBZ = point[7], quatBW = point[8];
+    // biome-ignore format: pretty
+    const scaleBX = point[9], scaleBY = point[10], scaleBZ = point[11];
+    // biome-ignore format: pretty
+    const pointX = point[12], pointY = point[13], pointZ = point[14];
+
     const buffer = shapeB.bvh.buffer;
     if (buffer.length === 0) return;
 
     // transform point into compound's local space for BVH traversal
-    vec3.set(_collidePointVsStaticCompound_posB, posBX, posBY, posBZ);
-    quat.set(_collidePointVsStaticCompound_quatB, quatBX, quatBY, quatBZ, quatBW);
-    quat.conjugate(_collidePointVsStaticCompound_invQuatB, _collidePointVsStaticCompound_quatB);
-
-    // localPoint = invQuatB * (worldPoint - posB)
-    vec3.set(_collidePointVsStaticCompound_localPoint, pointX - posBX, pointY - posBY, pointZ - posBZ);
-    vec3.transformQuat(
-        _collidePointVsStaticCompound_localPoint,
-        _collidePointVsStaticCompound_localPoint,
-        _collidePointVsStaticCompound_invQuatB,
-    );
+    localPoint(_collidePointVsStaticCompound_localPoint, point);
     // the bvh is in the compound's unscaled local space
     const localPointX = _collidePointVsStaticCompound_localPoint[0] / scaleBX;
     const localPointY = _collidePointVsStaticCompound_localPoint[1] / scaleBY;
@@ -734,27 +699,17 @@ function collidePoint(
                 quat.multiply(_collidePointVsStaticCompound_worldRot, _collidePointVsStaticCompound_quatB, child.quaternion);
                 const childScale = transformScale(_childScale, child.quaternion, scaleBX, scaleBY, scaleBZ);
 
-                const childShapeDef = shapeDefs[child.shape.type];
-                childShapeDef.collidePoint(
-                    collector,
-                    settings,
-                    pointX,
-                    pointY,
-                    pointZ,
-                    child.shape,
-                    _collidePointVsStaticCompound_subShapeIdBuilder.value,
-                    _collidePointVsStaticCompound_subShapeIdBuilder.currentBit,
-                    _collidePointVsStaticCompound_worldPos[0],
-                    _collidePointVsStaticCompound_worldPos[1],
-                    _collidePointVsStaticCompound_worldPos[2],
-                    _collidePointVsStaticCompound_worldRot[0],
-                    _collidePointVsStaticCompound_worldRot[1],
-                    _collidePointVsStaticCompound_worldRot[2],
-                    _collidePointVsStaticCompound_worldRot[3],
-                    childScale[0],
-                    childScale[1],
-                    childScale[2],
+                placeSubShape(
+                    point,
+                    _collidePointVsStaticCompound_subShapeIdBuilder,
+                    _collidePointVsStaticCompound_worldPos,
+                    _collidePointVsStaticCompound_worldRot,
+                    childScale,
                 );
+                point[PLACED_QUERY] = pointX;
+                point[PLACED_QUERY + 1] = pointY;
+                point[PLACED_QUERY + 2] = pointZ;
+                collidePlacedPoint(collector, settings, child.shape, point);
             }
             _collidePointVsStaticCompound_stackTop = stackBase;
         } else {

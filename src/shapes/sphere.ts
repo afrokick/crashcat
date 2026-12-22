@@ -12,10 +12,12 @@ import {
     createCollideShapeHit,
 } from '../collision/collide-shape-vs-shape';
 import { type Placements, placedCollideFn } from '../collision/placed-collide';
+import { type PlacedQuery, placedCollidePointFn } from '../collision/placed-query';
 import { setSphereSupport } from '../collision/support';
 import * as convex from './convex';
 import type { Shape } from './shapes';
 import {
+    type CollidePointVsShapeFn,
     type CollideShapeVsShapeFn,
     DEFAULT_SHAPE_DENSITY,
     defineShape,
@@ -91,6 +93,8 @@ export function update(shape: SphereShape): void {
 }
 
 /* shape def */
+
+const collidePointVsSphere: CollidePointVsShapeFn<SphereShape> = /* @__PURE__ */ placedCollidePointFn(collidePointVsSpherePlaced);
 
 export const def = /* @__PURE__ */ (() =>
     defineShape<SphereShape>({
@@ -176,26 +180,19 @@ function getInnerRadius(shape: SphereShape): number {
 
 const _collidePointHit = /* @__PURE__ */ createCollidePointHit();
 
-function collidePointVsSphere(
+function collidePointVsSpherePlaced(
     collector: CollidePointCollector,
     _settings: CollidePointSettings,
-    pointX: number,
-    pointY: number,
-    pointZ: number,
     shapeB: SphereShape,
-    subShapeIdB: number,
-    _subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    _quatBX: number,
-    _quatBY: number,
-    _quatBZ: number,
-    _quatBW: number,
-    scaleBX: number,
-    _scaleBY: number,
-    _scaleBZ: number,
+    point: PlacedQuery,
 ): void {
+    const subShapeIdB = point[0];
+    // biome-ignore format: pretty
+    const posBX = point[2], posBY = point[3], posBZ = point[4];
+    const scaleBX = point[9];
+    // biome-ignore format: pretty
+    const pointX = point[12], pointY = point[13], pointZ = point[14];
+
     // transform point to sphere's local space
     const localX = pointX - posBX;
     const localY = pointY - posBY;

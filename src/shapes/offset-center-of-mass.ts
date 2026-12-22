@@ -8,6 +8,15 @@ import type { CollidePointCollector, CollidePointSettings } from '../collision/c
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape';
 import { collidePlaced, type Placements, placedCollideFn } from '../collision/placed-collide';
 import {
+    castPlacedRay,
+    collidePlacedPoint,
+    type PlacedQuery,
+    placedCastRayFn,
+    placedCollidePointFn,
+} from '../collision/placed-query';
+import {
+    type CastRayVsShapeFn,
+    type CollidePointVsShapeFn,
     type CollideShapeVsShapeFn,
     collisionDispatch,
     defineShape,
@@ -87,6 +96,13 @@ function computeOffsetCenterOfMassCenterOfMass(out: Vec3, shape: OffsetCenterOfM
 
 const _childMassProperties = /* @__PURE__ */ massProperties.create();
 
+const castRayVsOffsetCenterOfMass: CastRayVsShapeFn<OffsetCenterOfMassShape> = /* @__PURE__ */ placedCastRayFn(
+    castRayVsOffsetCenterOfMassPlaced,
+);
+const collidePointVsOffsetCenterOfMass: CollidePointVsShapeFn<OffsetCenterOfMassShape> = /* @__PURE__ */ placedCollidePointFn(
+    collidePointVsOffsetCenterOfMassPlaced,
+);
+
 export const def = /* @__PURE__ */ (() =>
     defineShape<OffsetCenterOfMassShape>({
         type: ShapeType.OFFSET_CENTER_OF_MASS,
@@ -163,102 +179,26 @@ function getSubShapeTransformedShape(
 
 // in crashcat, collision geometry is at origin, not COM-centered
 // so ray casting is a simple passthrough - no transformation needed
-function castRayVsOffsetCenterOfMass(
+function castRayVsOffsetCenterOfMassPlaced(
     collector: CastRayCollector,
     settings: CastRaySettings,
-    originX: number,
-    originY: number,
-    originZ: number,
-    directionX: number,
-    directionY: number,
-    directionZ: number,
-    length: number,
     shape: OffsetCenterOfMassShape,
-    subShapeId: number,
-    subShapeIdBits: number,
-    posX: number,
-    posY: number,
-    posZ: number,
-    quatX: number,
-    quatY: number,
-    quatZ: number,
-    quatW: number,
-    scaleX: number,
-    scaleY: number,
-    scaleZ: number,
+    ray: PlacedQuery,
 ): void {
-    // geometry doesn't move when COM changes - just pass through ray components
-    const innerShapeDef = shapeDefs[shape.shape.type];
-    innerShapeDef.castRay(
-        collector,
-        settings,
-        originX,
-        originY,
-        originZ,
-        directionX,
-        directionY,
-        directionZ,
-        length,
-        shape.shape,
-        subShapeId,
-        subShapeIdBits,
-        posX,
-        posY,
-        posZ,
-        quatX,
-        quatY,
-        quatZ,
-        quatW,
-        scaleX,
-        scaleY,
-        scaleZ,
-    );
+    // geometry doesn't move when COM changes - just pass the ray through
+    castPlacedRay(collector, settings, shape.shape, ray);
 }
 
 // in crashcat, collision geometry is at origin, not COM-centered
 // so point collision is a simple passthrough - no transformation needed
-function collidePointVsOffsetCenterOfMass(
+function collidePointVsOffsetCenterOfMassPlaced(
     collector: CollidePointCollector,
     settings: CollidePointSettings,
-    pointX: number,
-    pointY: number,
-    pointZ: number,
     shape: OffsetCenterOfMassShape,
-    subShapeId: number,
-    subShapeIdBits: number,
-    posX: number,
-    posY: number,
-    posZ: number,
-    quatX: number,
-    quatY: number,
-    quatZ: number,
-    quatW: number,
-    scaleX: number,
-    scaleY: number,
-    scaleZ: number,
+    point: PlacedQuery,
 ): void {
-    // geometry doesn't move when COM changes - just pass through
-    const innerShapeDef = shapeDefs[shape.shape.type];
-    innerShapeDef.collidePoint(
-        collector,
-        settings,
-        pointX,
-        pointY,
-        pointZ,
-        shape.shape,
-        subShapeId,
-        subShapeIdBits,
-        posX,
-        posY,
-        posZ,
-        quatX,
-        quatY,
-        quatZ,
-        quatW,
-        scaleX,
-        scaleY,
-        scaleZ,
-    );
+    // geometry doesn't move when COM changes - just pass the point through
+    collidePlacedPoint(collector, settings, shape.shape, point);
 }
 
 /* collide shape vs shape */
