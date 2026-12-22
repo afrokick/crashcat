@@ -96,11 +96,11 @@ export function createPoints(capacity: number): Points {
 function pushTriangleToQueue(state: EpaConvexHullBuilderState, tri: number): void {
     const queue = state.queue;
     const triFloat = state.triFloat;
-    queue.push(tri);
+    let current = state.queueSize++;
+    queue[current] = tri;
     state.triInt[tri * TRI_INT_STRIDE + TRI_FLAGS] |= TRI_FLAG_IN_QUEUE;
 
     // binary heap push: bubble up the new element
-    let current = queue.length - 1;
     while (current > 0) {
         const currentElement = queue[current];
         const parent = (current - 1) >> 1;
@@ -120,9 +120,6 @@ function pushTriangleToQueue(state: EpaConvexHullBuilderState, tri: number): voi
     }
 }
 
-/** new triangle indices produced by addPoint */
-export type NewTriangles = number[];
-
 export type EpaConvexHullBuilderState = {
     /** triangle pool double storage, stride TRI_FLOAT_STRIDE */
     triFloat: number[];
@@ -135,6 +132,8 @@ export type EpaConvexHullBuilderState = {
 
     /** priority queue of triangle indices (binary heap keyed by closestLengthSq) */
     queue: number[];
+    /** number of triangles in `queue`: the list keeps its length, as emptying it would drop its storage and grow it anew */
+    queueSize: number;
     /** flat stride-3 vertex positions (aliases the support-point y store) */
     positions: number[];
     /** flat DFS stack, stride STACK_STRIDE */
@@ -143,6 +142,10 @@ export type EpaConvexHullBuilderState = {
     edges: number[];
     /** number of edges currently stored in `edges` */
     edgesSize: number;
+    /** triangles created by the last addPoint that succeeded, one per edge: the first `edgesSize` entries */
+    newTriangles: number[];
+    /** squared distance at which addPoint stops queueing triangles. a field, as an argument would be a heap allocation per call */
+    closestDistSq: number;
 };
 
 export function init(): EpaConvexHullBuilderState {
@@ -153,10 +156,13 @@ export function init(): EpaConvexHullBuilderState {
         triangleHighWatermark: 0,
         triangleFreeHead: -1,
         queue: [],
+        queueSize: 0,
         positions: [],
         stack: new Array(EPA_MAX_EDGE_LENGTH * STACK_STRIDE).fill(0),
         edges: new Array(EPA_MAX_EDGE_LENGTH * EDGE_STRIDE).fill(0),
         edgesSize: 0,
+        newTriangles: [],
+        closestDistSq: Number.MAX_VALUE,
     };
 }
 
@@ -354,7 +360,7 @@ export function initialize(state: EpaConvexHullBuilderState, idx1: number, idx2:
     // reset bump allocator — all triangles are freed en masse
     state.triangleHighWatermark = 0;
     state.triangleFreeHead = -1;
-    state.queue.length = 0;
+    state.queueSize = 0;
 
     // create triangles (back to back)
     const t1 = createTriangle(state, idx1, idx2, idx3);
@@ -375,24 +381,22 @@ export function initialize(state: EpaConvexHullBuilderState, idx1: number, idx2:
 }
 
 export function hasNextTriangle(state: EpaConvexHullBuilderState): boolean {
-    return state.queue.length > 0;
+    return state.queueSize > 0;
 }
 
 export function peekClosestTriangleInQueue(state: EpaConvexHullBuilderState): number {
-    return state.queue.length === 0 ? -1 : state.queue[0];
+    return state.queueSize === 0 ? -1 : state.queue[0];
 }
 
 export function popClosestTriangleFromQueue(state: EpaConvexHullBuilderState): number {
     const queue = state.queue;
-    if (queue.length === 0) return -1;
+    if (state.queueSize === 0) return -1;
     const triFloat = state.triFloat;
 
     // binary heap pop: move root to end, then bubble down
-    const temp = queue[queue.length - 1];
-    queue[queue.length - 1] = queue[0];
-    queue[0] = temp;
-
-    const count = queue.length - 1;
+    const count = --state.queueSize;
+    const closest = queue[0];
+    queue[0] = queue[count];
     let largest = 0;
 
     while (true) {
@@ -426,7 +430,7 @@ export function popClosestTriangleFromQueue(state: EpaConvexHullBuilderState): n
         queue[largest] = tempElement;
     }
 
-    return queue.pop()!;
+    return closest;
 }
 
 export function findFacingTriangle(
@@ -440,7 +444,7 @@ export function findFacingTriangle(
     const triFloat = state.triFloat;
     const triInt = state.triInt;
 
-    for (let i = 0; i < state.queue.length; i++) {
+    for (let i = 0; i < state.queueSize; i++) {
         const t = state.queue[i];
         if ((triInt[t * TRI_INT_STRIDE + TRI_FLAGS] & TRI_FLAG_REMOVED) !== 0) continue;
 
@@ -593,13 +597,9 @@ export function findEdge(state: EpaConvexHullBuilderState, facingTriangle: numbe
     return state.edgesSize >= 3;
 }
 
-export function addPoint(
-    state: EpaConvexHullBuilderState,
-    facingTriangle: number,
-    idx: number,
-    closestDistSq: number,
-    outTriangles: NewTriangles,
-): boolean {
+export function addPoint(state: EpaConvexHullBuilderState, facingTriangle: number, idx: number): boolean {
+    const closestDistSq = state.closestDistSq;
+    const newTriangles = state.newTriangles;
     const triFloat = state.triFloat;
     const triInt = state.triInt;
 
@@ -624,7 +624,7 @@ export function addPoint(
             return false;
         }
 
-        outTriangles.push(nt);
+        newTriangles[i] = nt;
 
         // check if we need to put this triangle in the priority queue
         const closestLengthSq = triFloat[nt * TRI_FLOAT_STRIDE + TRI_CLOSEST_LENGTH_SQ];
@@ -637,8 +637,8 @@ export function addPoint(
     // link edges in second pass (can't do in first pass because we need all triangles created)
     for (let i = 0; i < numEdges; i++) {
         const iNext = i + 1 < numEdges ? i + 1 : 0;
-        const t1 = outTriangles[i];
-        const t2 = outTriangles[iNext];
+        const t1 = newTriangles[i];
+        const t2 = newTriangles[iNext];
         const eBase = i * EDGE_STRIDE;
 
         linkTriangle(state, t1, 0, edges[eBase + EDGE_NEIGHBOUR_TRIANGLE], edges[eBase + EDGE_NEIGHBOUR_EDGE]);

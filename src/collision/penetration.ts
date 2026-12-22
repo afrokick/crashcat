@@ -1,4 +1,5 @@
 import { degreesToRadians, type Mat4, type Vec3, vec3 } from 'math';
+import type { CollideShapeSettings } from './collide-shape-vs-shape';
 import * as hull from './epa-convex-hull-builder';
 import { createGjkClosestPoints, type GjkCastShapeResult, gjkCastShape, gjkClosestPoints } from './gjk';
 import { copySimplex, type Simplex } from './simplex';
@@ -24,6 +25,9 @@ export const createPenetrationDepth = (): PenetrationDepth => ({
     pointB: vec3.create(),
 });
 
+/** the numbers of a gjk step: convex radius of a, convex radius of b, tolerance */
+const _gjk_step: number[] = [0.5, 0.5, 0.5];
+
 const _gjk_closestPoints = /* @__PURE__ */ createGjkClosestPoints();
 
 export function penetrationDepthStepGJK(
@@ -36,6 +40,41 @@ export function penetrationDepthStepGJK(
     direction: Vec3,
     tolerance: number,
 ): void {
+    // the step itself is too large to be inlined, where its numbers would be heap allocations. this part is not
+    _gjk_step[0] = convexRadiusA;
+    _gjk_step[1] = convexRadiusB;
+    _gjk_step[2] = tolerance;
+    stepGJK(outPenetrationDepth, outSimplex, supportA, supportB, direction);
+}
+
+/**
+ * {@link penetrationDepthStepGJK} for a pair of shapes being collided: a's convex radius is grown by the max separation
+ * distance. takes no numbers, so callers too large to have it inlined don't allocate for it
+ */
+export function stepSupportsGJK(
+    outPenetrationDepth: PenetrationDepth,
+    outSimplex: Simplex,
+    supportA: Support,
+    supportB: Support,
+    direction: Vec3,
+    settings: CollideShapeSettings,
+): void {
+    _gjk_step[0] = supportA.convexRadius + settings.maxSeparationDistance;
+    _gjk_step[1] = supportB.convexRadius;
+    _gjk_step[2] = settings.collisionTolerance;
+    stepGJK(outPenetrationDepth, outSimplex, supportA, supportB, direction);
+}
+
+function stepGJK(
+    outPenetrationDepth: PenetrationDepth,
+    outSimplex: Simplex,
+    supportA: Support,
+    supportB: Support,
+    direction: Vec3,
+): void {
+    const convexRadiusA = _gjk_step[0];
+    const convexRadiusB = _gjk_step[1];
+    const tolerance = _gjk_step[2];
     const combinedRadius = convexRadiusA + convexRadiusB;
     const combinedRadiusSquared = combinedRadius * combinedRadius;
 
@@ -79,20 +118,16 @@ export function penetrationDepthStepGJK(
         const vLength = Math.sqrt(_gjk_closestPoints.squaredDistance);
 
         // move pointA along penetration axis by convexRadiusA
-        vec3.scaleAndAdd(
-            outPenetrationDepth.pointA,
-            outPenetrationDepth.pointA,
-            outPenetrationDepth.penetrationAxis,
-            convexRadiusA / vLength,
-        );
+        const offsetA = convexRadiusA / vLength;
+        outPenetrationDepth.pointA[0] += outPenetrationDepth.penetrationAxis[0] * offsetA;
+        outPenetrationDepth.pointA[1] += outPenetrationDepth.penetrationAxis[1] * offsetA;
+        outPenetrationDepth.pointA[2] += outPenetrationDepth.penetrationAxis[2] * offsetA;
 
         // move pointB along negative penetration axis by convexRadiusB
-        vec3.scaleAndAdd(
-            outPenetrationDepth.pointB,
-            outPenetrationDepth.pointB,
-            outPenetrationDepth.penetrationAxis,
-            -(convexRadiusB / vLength),
-        );
+        const offsetB = -(convexRadiusB / vLength);
+        outPenetrationDepth.pointB[0] += outPenetrationDepth.penetrationAxis[0] * offsetB;
+        outPenetrationDepth.pointB[1] += outPenetrationDepth.penetrationAxis[1] * offsetB;
+        outPenetrationDepth.pointB[2] += outPenetrationDepth.penetrationAxis[2] * offsetB;
 
         outPenetrationDepth.status = PenetrationDepthStatus.COLLIDING;
         return;
@@ -193,7 +228,6 @@ const _epa_hullState = /* @__PURE__ */ (() => {
     state.positions = _epa_supportPoints.y.values;
     return state;
 })();
-const _epa_newTriangles: hull.NewTriangles = [];
 const _epa_bestDistSq = { value: -1 };
 
 // rotation matrix constants for 120° rotation
@@ -214,6 +248,33 @@ export function penetrationDepthStepEPA(
     tolerance: number,
     simplex: Simplex,
 ): boolean {
+    _epa_tolerance[0] = tolerance;
+    return stepEPA(out, supportAIncludingRadius, supportBIncludingRadius, simplex);
+}
+
+/** the tolerance of an epa step, a list of one number for the reason in penetrationDepthStepGJK */
+const _epa_tolerance: number[] = [0.5];
+
+/** {@link penetrationDepthStepEPA} with the tolerance of the collide settings, see stepSupportsGJK */
+export function stepSupportsEPA(
+    out: PenetrationDepth,
+    supportAIncludingRadius: Support,
+    supportBIncludingRadius: Support,
+    simplex: Simplex,
+    settings: CollideShapeSettings,
+): boolean {
+    _epa_tolerance[0] = settings.penetrationTolerance;
+    return stepEPA(out, supportAIncludingRadius, supportBIncludingRadius, simplex);
+}
+
+function stepEPA(
+    out: PenetrationDepth,
+    supportAIncludingRadius: Support,
+    supportBIncludingRadius: Support,
+    simplex: Simplex,
+): boolean {
+    const tolerance = _epa_tolerance[0];
+
     // fetch the simplex from GJK and convert to support points
     const supportPoints = _epa_supportPoints;
     clearEpaSupportPoints(supportPoints);
@@ -330,6 +391,7 @@ export function penetrationDepthStepEPA(
     const hullState = _epa_hullState;
     const triFloat = hullState.triFloat;
     const triInt = hullState.triInt;
+    hullState.closestDistSq = Number.MAX_VALUE;
     hull.initialize(hullState, 0, 1, 2);
 
     // add remaining points to hull
@@ -338,10 +400,7 @@ export function penetrationDepthStepEPA(
         distSq.value = -1;
         const t = hull.findFacingTriangle(hullState, supportPoints.y.values, i * 3, distSq);
         if (t !== -1) {
-            const newTriangles = _epa_newTriangles;
-            newTriangles.length = 0;
-
-            if (!hull.addPoint(hullState, t, i, Number.MAX_VALUE, newTriangles)) {
+            if (!hull.addPoint(hullState, t, i)) {
                 out.status = PenetrationDepthStatus.NOT_COLLIDING;
                 return false;
             }
@@ -384,11 +443,9 @@ export function penetrationDepthStepEPA(
         _epa_triangleNormal[2] = triFloat[fBase + hull.TRI_NORMAL + 2];
         const newIndex = addEpaSupportPoint(supportPoints, supportAIncludingRadius, supportBIncludingRadius, _epa_triangleNormal);
 
-        _epa_newTriangles.length = 0;
-
         if (
             !hull.triangleIsFacing(hullState, triangle, supportPoints.y.values, newIndex * 3) ||
-            !hull.addPoint(hullState, triangle, newIndex, Number.MAX_VALUE, _epa_newTriangles)
+            !hull.addPoint(hullState, triangle, newIndex)
         ) {
             out.status = PenetrationDepthStatus.NOT_COLLIDING;
             return false;
@@ -475,17 +532,15 @@ export function penetrationDepthStepEPA(
         }
 
         // add point to hull
-        const newTriangles = _epa_newTriangles;
-        newTriangles.length = 0;
-
-        if (!hull.addPoint(hullState, triangle, newIndex, closestDistSq, newTriangles)) {
+        hullState.closestDistSq = closestDistSq;
+        if (!hull.addPoint(hullState, triangle, newIndex)) {
             break;
         }
 
         // check for hull defects
         let hasDefect = false;
-        for (let i = 0; i < newTriangles.length; i++) {
-            const nt = newTriangles[i];
+        for (let i = 0; i < hullState.edgesSize; i++) {
+            const nt = hullState.newTriangles[i];
             const ntBase = nt * hull.TRI_FLOAT_STRIDE;
             // triangleIsFacingOrigin: check if triangle normal points toward origin
             // if dot(normal, centroid) < 0, origin is on front side (defect)

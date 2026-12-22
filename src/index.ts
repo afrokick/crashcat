@@ -30,7 +30,14 @@ export type { CollisionEstimationResult } from './collision/estimate-collision-r
 export { createCollisionEstimationResult, estimateCollisionResponse } from './collision/estimate-collision-response';
 export * from './collision/gjk';
 export * from './collision/narrowphase';
-export * from './collision/penetration';
+export {
+    createPenetrationDepth,
+    type PenetrationDepth,
+    PenetrationDepthStatus,
+    penetrationCastShape,
+    penetrationDepthStepEPA,
+    penetrationDepthStepGJK,
+} from './collision/penetration';
 export * from './collision/simplex';
 export * from './collision/support';
 export * from './constraints/combine-material';

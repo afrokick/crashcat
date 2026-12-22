@@ -44,8 +44,8 @@ import {
     createPenetrationDepth,
     PenetrationDepthStatus,
     penetrationCastShape,
-    penetrationDepthStepEPA,
-    penetrationDepthStepGJK,
+    stepSupportsEPA,
+    stepSupportsGJK,
 } from '../collision/penetration';
 import { createSimplex } from '../collision/simplex';
 import { FEATURE_TO_ACTIVE_EDGES, rayCylinder, raySphereFromOrigin } from '../collision/sphere-triangle';
@@ -1565,15 +1565,13 @@ function collideConvexVsTriangleMesh(
 
                 // perform GJK step with inflated shape (convex radius + max separation distance)
                 let maxSeparationDistance = settings.maxSeparationDistance;
-                penetrationDepthStepGJK(
+                stepSupportsGJK(
                     _collideConvexVsTriangleMesh_penetrationDepth,
                     _collideConvexVsTriangleMesh_simplex,
                     supportA,
-                    _collideConvexVsTriangleMesh_triangleSupport,
-                    supportA.convexRadius + maxSeparationDistance,
-                    0, // triangle has no convex radius
+                    _collideConvexVsTriangleMesh_triangleSupport, // has no convex radius
                     penetrationAxis,
-                    settings.collisionTolerance,
+                    settings,
                 );
 
                 // check result of collision detection
@@ -1599,12 +1597,12 @@ function collideConvexVsTriangleMesh(
 
                     // perform EPA step
                     if (
-                        !penetrationDepthStepEPA(
+                        !stepSupportsEPA(
                             _collideConvexVsTriangleMesh_penetrationDepth,
                             supportAWithRadius,
                             _collideConvexVsTriangleMesh_triangleSupport,
-                            settings.penetrationTolerance,
                             _collideConvexVsTriangleMesh_simplex,
+                            settings,
                         )
                     ) {
                         continue;
