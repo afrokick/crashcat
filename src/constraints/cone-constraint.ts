@@ -227,8 +227,10 @@ export function create(world: World, settings: ConeConstraintSettings): ConeCons
     return constraint;
 }
 
-/** remove a cone constraint */
+/** remove a cone constraint. does nothing if it is already removed, which removing one of its bodies does too */
 export function remove(world: World, constraint: ConeConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<ConeConstraint>(world.constraints, ConstraintType.CONE);
     const bodies = world.bodies;
 

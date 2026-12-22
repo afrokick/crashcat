@@ -267,8 +267,10 @@ export function create(world: World, settings: FixedConstraintSettings): FixedCo
     return constraint;
 }
 
-/** remove a fixed constraint */
+/** remove a fixed constraint. does nothing if it is already removed, which removing one of its bodies does too */
 export function remove(world: World, constraint: FixedConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<FixedConstraint>(world.constraints, ConstraintType.FIXED);
     const bodies = world.bodies;
 

@@ -151,8 +151,10 @@ export function create(world: World, settings: PointConstraintSettings): PointCo
     return constraint;
 }
 
-/** remove a point constraint */
+/** remove a point constraint. does nothing if it is already removed, which removing one of its bodies does too */
 export function remove(world: World, constraint: PointConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<PointConstraint>(world.constraints, ConstraintType.POINT);
     const bodies = world.bodies;
 

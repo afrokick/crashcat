@@ -222,8 +222,10 @@ export function create(world: World, settings: DistanceConstraintSettings): Dist
     return constraint;
 }
 
-/** remove a distance constraint */
+/** remove a distance constraint. does nothing if it is already removed, which removing one of its bodies does too */
 export function remove(world: World, constraint: DistanceConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<DistanceConstraint>(world.constraints, ConstraintType.DISTANCE);
     const bodies = world.bodies;
 

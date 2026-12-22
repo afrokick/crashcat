@@ -377,8 +377,10 @@ export function create(world: World, settings: HingeConstraintSettings): HingeCo
     return constraint;
 }
 
-/** remove a hinge constraint */
+/** remove a hinge constraint. does nothing if it is already removed, which removing one of its bodies does too */
 export function remove(world: World, constraint: HingeConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<HingeConstraint>(world.constraints, ConstraintType.HINGE);
     const bodies = world.bodies;
 

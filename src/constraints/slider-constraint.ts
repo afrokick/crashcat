@@ -377,8 +377,10 @@ export function create(world: World, settings: SliderConstraintSettings): Slider
     return constraint;
 }
 
-/** remove a slider constraint */
+/** remove a slider constraint. does nothing if it is already removed, which removing one of its bodies does too */
 export function remove(world: World, constraint: SliderConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<SliderConstraint>(world.constraints, ConstraintType.SLIDER);
     const bodies = world.bodies;
 

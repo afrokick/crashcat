@@ -355,8 +355,10 @@ function updateLimits(constraint: SwingTwistConstraint): void {
     );
 }
 
-/** Remove a swing-twist constraint */
+/** Remove a swing-twist constraint. does nothing if it is already removed, which removing one of its bodies does too */
 export function remove(world: World, constraint: SwingTwistConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<SwingTwistConstraint>(world.constraints, ConstraintType.SWING_TWIST);
     const bodies = world.bodies;
 

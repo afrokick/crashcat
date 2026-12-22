@@ -477,8 +477,10 @@ export function create(world: World, settings: SixDOFConstraintSettings): SixDOF
     return constraint;
 }
 
-/** Remove a SixDOF constraint */
+/** Remove a SixDOF constraint. does nothing if it is already removed, which removing one of its bodies does too */
 export function remove(world: World, constraint: SixDOFConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<SixDOFConstraint>(world.constraints, ConstraintType.SIX_DOF);
     const bodies = world.bodies;
 
