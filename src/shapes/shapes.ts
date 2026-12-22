@@ -477,6 +477,8 @@ const _supportingFaceResult = /* @__PURE__ */ createSupportingFaceResult();
 
 /**
  * Computes the supporting face, takes a local-space direction and returns face vertices in world space.
+ * A handler that has reached a convex leaf passes the empty id: the leaf has no sub shapes to look up, and its own id is
+ * for v8 a heap allocation per call.
  * @param out output face with vertices in world space
  * @param shape shape to query
  * @param subShapeId sub-shape ID

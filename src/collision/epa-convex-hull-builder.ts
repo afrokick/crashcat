@@ -433,12 +433,7 @@ export function popClosestTriangleFromQueue(state: EpaConvexHullBuilderState): n
     return closest;
 }
 
-export function findFacingTriangle(
-    state: EpaConvexHullBuilderState,
-    points: number[],
-    offset: number,
-    outBestDistSq: { value: number },
-): number {
+export function findFacingTriangle(state: EpaConvexHullBuilderState, points: number[], offset: number): number {
     let best = -1;
     let bestDistSq = 0.0;
     const triFloat = state.triFloat;
@@ -466,7 +461,6 @@ export function findFacingTriangle(
         }
     }
 
-    outBestDistSq.value = bestDistSq;
     return best;
 }
 
