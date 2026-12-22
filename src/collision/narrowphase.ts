@@ -1,7 +1,6 @@
 import type { Vec3 } from 'math';
 import type { RigidBody } from '../body/rigid-body';
 import { EMPTY_SUB_SHAPE_ID } from '../body/sub-shape';
-import { SHAPE_CASTS, warnWithoutCasts } from '../build-flags';
 import { type CollideShapeVsShapeFn, collisionDispatch, type Shape, ShapeType, shapeDefs } from '../shapes/shapes';
 import { castRayVsTriangleMeshBody } from '../shapes/triangle-mesh';
 import type { CastRayCollector, CastRaySettings } from './cast-ray-vs-shape';
@@ -164,11 +163,6 @@ export function castShapeVsShape(
     scaleBY: number,
     scaleBZ: number,
 ): void {
-    if (!SHAPE_CASTS) {
-        warnWithoutCasts('castShapeVsShape finds nothing');
-        return;
-    }
-
     const fn = collisionDispatch.castFns.get(shapeA.type)?.get(shapeB.type);
 
     if (!fn) {
