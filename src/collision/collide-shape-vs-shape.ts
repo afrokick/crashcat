@@ -3,6 +3,7 @@ import { EMPTY_SUB_SHAPE_ID } from '../body/sub-shape';
 import type { CollideShapeVsShapeFn, Shape } from '../shapes/shapes';
 import { createFace, type Face } from '../utils/face';
 import { pool } from '../utils/pool';
+import { getPlacedCollideFn, PLACEMENT_B, type PlacedCollideFn, placedCollideFn } from './placed-collide';
 
 export type CollideShapeHit = {
     /** contact position on body A (world space) */
@@ -277,6 +278,27 @@ function createInvertedCollector() {
     return collector;
 }
 
+/** reversedCollideShapeVsShape for a placed handler */
+function reversedPlacedCollide(placed: PlacedCollideFn): PlacedCollideFn {
+    const invertedCollector = createInvertedCollector();
+
+    return (collector, settings, shapeA, shapeB, placements) => {
+        for (let i = 0; i < PLACEMENT_B; i++) {
+            const a = placements[i];
+            placements[i] = placements[PLACEMENT_B + i];
+            placements[PLACEMENT_B + i] = a;
+        }
+
+        invertedCollector.bodyIdB = collector.bodyIdB;
+        invertedCollector.base = collector;
+
+        placed(invertedCollector, settings, shapeB, shapeA, placements);
+
+        invertedCollector.base = null!;
+        invertedCollector.bodyIdB = -1;
+    };
+}
+
 /**
  * Wraps a collision function to swap shape A and B arguments.
  * Used when registering bidirectional collision handlers.
@@ -285,6 +307,9 @@ function createInvertedCollector() {
  * @returns A new function that calls fn with A and B swapped
  */
 export function reversedCollideShapeVsShape(fn: CollideShapeVsShapeFn): CollideShapeVsShapeFn {
+    const placed = getPlacedCollideFn(fn);
+    if (placed) return placedCollideFn(reversedPlacedCollide(placed));
+
     const invertedCollector = createInvertedCollector();
 
     return (

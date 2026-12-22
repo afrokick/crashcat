@@ -8,8 +8,10 @@ import type { CastShapeCollector, CastShapeSettings } from '../collision/cast-sh
 import { FLT_MIN, rayFractionToBox3, safeReciprocal } from '../collision/cast-utils';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape';
+import { collidePlaced, PLACEMENT_B, type Placements, placedCollideFn } from '../collision/placed-collide';
 import { assert } from '../utils/assert';
 import {
+    type CollideShapeVsShapeFn,
     collisionDispatch,
     defineShape,
     type GetLeafShapeResult,
@@ -153,6 +155,48 @@ const _boundsInCompoundSpace_localPos = /* @__PURE__ */ vec3.create();
 const _boundsInCompoundSpace_localQuat = /* @__PURE__ */ quat.create();
 const _boundsInCompoundSpace_scale = /* @__PURE__ */ vec3.create();
 const _boundsInCompoundSpace_transform = /* @__PURE__ */ mat4.create();
+
+/** boundsInCompoundSpace for placed shapes, the two given by the index of their numbers, grown by the max separation distance */
+function placedBoundsInCompoundSpace(
+    out: Box3,
+    shape: Shape,
+    placements: Placements,
+    shapeIndex: number,
+    compoundIndex: number,
+    settings: CollideShapeSettings,
+): void {
+    const invQuat = _boundsInCompoundSpace_invQuat;
+    invQuat[0] = -placements[compoundIndex + 5];
+    invQuat[1] = -placements[compoundIndex + 6];
+    invQuat[2] = -placements[compoundIndex + 7];
+    invQuat[3] = placements[compoundIndex + 8];
+    const localPos = _boundsInCompoundSpace_localPos;
+    localPos[0] = placements[shapeIndex + 2] - placements[compoundIndex + 2];
+    localPos[1] = placements[shapeIndex + 3] - placements[compoundIndex + 3];
+    localPos[2] = placements[shapeIndex + 4] - placements[compoundIndex + 4];
+    vec3.transformQuat(localPos, localPos, invQuat);
+    const localQuat = _boundsInCompoundSpace_localQuat;
+    localQuat[0] = placements[shapeIndex + 5];
+    localQuat[1] = placements[shapeIndex + 6];
+    localQuat[2] = placements[shapeIndex + 7];
+    localQuat[3] = placements[shapeIndex + 8];
+    quat.multiply(localQuat, invQuat, localQuat);
+    const scale = _boundsInCompoundSpace_scale;
+    scale[0] = placements[shapeIndex + 9];
+    scale[1] = placements[shapeIndex + 10];
+    scale[2] = placements[shapeIndex + 11];
+
+    const transform = mat4.fromRotationTranslationScale(_boundsInCompoundSpace_transform, localQuat, localPos, scale);
+    box3.transformMat4(out, shape.aabb, transform);
+    const expand = settings.maxSeparationDistance;
+    out[0] -= expand;
+    out[1] -= expand;
+    out[2] -= expand;
+    out[3] += expand;
+    out[4] += expand;
+    out[5] += expand;
+    divideBoxByScale(out, placements[compoundIndex + 9], placements[compoundIndex + 10], placements[compoundIndex + 11]);
+}
 
 /** the bounds of a posed shape in the unscaled space of a posed compound, grown by `expand` on every side */
 function boundsInCompoundSpace(
@@ -691,47 +735,35 @@ function collidePointVsCompound(
 const _transformedTranslation = /* @__PURE__ */ vec3.create();
 const _queryBounds = /* @__PURE__ */ box3.create();
 
-function collideCompoundVsShape(
+function collideCompoundVsShapePlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
+    // biome-ignore format: pretty
+    const subShapeIdA = placements[0], subShapeIdBitsA = placements[1];
+    // biome-ignore format: pretty
+    const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+    // biome-ignore format: pretty
+    const quatAX = placements[5], quatAY = placements[6], quatAZ = placements[7], quatAW = placements[8];
+    // biome-ignore format: pretty
+    const scaleAX = placements[9], scaleAY = placements[10], scaleAZ = placements[11];
+    // biome-ignore format: pretty
+    const subShapeIdB = placements[12], subShapeIdBitsB = placements[13];
+    // biome-ignore format: pretty
+    const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+    // biome-ignore format: pretty
+    const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+    // biome-ignore format: pretty
+    const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
+
     const compound = shapeA as CompoundShape;
 
     // b's bounds in a's unscaled space, held in locals as a nested compound rewrites the scratch
     const queryBounds = _queryBounds;
-    // biome-ignore format: pretty
-    boundsInCompoundSpace(
-        queryBounds, shapeB,
-        posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ,
-        posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ,
-        settings.maxSeparationDistance,
-    );
+    placedBoundsInCompoundSpace(queryBounds, shapeB, placements, PLACEMENT_B, 0, settings);
     const queryMinX = queryBounds[0];
     const queryMinY = queryBounds[1];
     const queryMinZ = queryBounds[2];
@@ -765,91 +797,80 @@ function collideCompoundVsShape(
         subShape.pushIndex(_subShapeIdBuilder, _subShapeIdBuilder, childIndex, compound.children.length);
 
         // accumulate transform
-        vec3.set(_posA, posAX, posAY, posAZ);
-        quat.set(_quatA, quatAX, quatAY, quatAZ, quatAW);
-        vec3.set(_transformedTranslation, child.position[0] * scaleAX, child.position[1] * scaleAY, child.position[2] * scaleAZ);
+        _posA[0] = posAX;
+        _posA[1] = posAY;
+        _posA[2] = posAZ;
+        _quatA[0] = quatAX;
+        _quatA[1] = quatAY;
+        _quatA[2] = quatAZ;
+        _quatA[3] = quatAW;
+        _transformedTranslation[0] = child.position[0] * scaleAX;
+        _transformedTranslation[1] = child.position[1] * scaleAY;
+        _transformedTranslation[2] = child.position[2] * scaleAZ;
         vec3.transformQuat(_transformedTranslation, _transformedTranslation, _quatA);
         vec3.add(_worldPos, _posA, _transformedTranslation);
         quat.multiply(_worldRot, _quatA, child.quaternion);
         const childScale = transformScale(_childScale, child.quaternion, scaleAX, scaleAY, scaleAZ);
 
-        const fn = collisionDispatch.collideFns.get(child.shape.type)?.get(shapeB.type);
-        if (fn) {
-            fn(
-                collector,
-                settings,
-                child.shape,
-                _subShapeIdBuilder.value,
-                _subShapeIdBuilder.currentBit,
-                _worldPos[0],
-                _worldPos[1],
-                _worldPos[2],
-                _worldRot[0],
-                _worldRot[1],
-                _worldRot[2],
-                _worldRot[3],
-                childScale[0],
-                childScale[1],
-                childScale[2],
-                shapeB,
-                subShapeIdB,
-                subShapeIdBitsB,
-                posBX,
-                posBY,
-                posBZ,
-                quatBX,
-                quatBY,
-                quatBZ,
-                quatBW,
-                scaleBX,
-                scaleBY,
-                scaleBZ,
-            );
-        }
+        placements[0] = _subShapeIdBuilder.value;
+        placements[1] = _subShapeIdBuilder.currentBit;
+        placements[2] = _worldPos[0];
+        placements[3] = _worldPos[1];
+        placements[4] = _worldPos[2];
+        placements[5] = _worldRot[0];
+        placements[6] = _worldRot[1];
+        placements[7] = _worldRot[2];
+        placements[8] = _worldRot[3];
+        placements[9] = childScale[0];
+        placements[10] = childScale[1];
+        placements[11] = childScale[2];
+        placements[12] = subShapeIdB;
+        placements[13] = subShapeIdBitsB;
+        placements[14] = posBX;
+        placements[15] = posBY;
+        placements[16] = posBZ;
+        placements[17] = quatBX;
+        placements[18] = quatBY;
+        placements[19] = quatBZ;
+        placements[20] = quatBW;
+        placements[21] = scaleBX;
+        placements[22] = scaleBY;
+        placements[23] = scaleBZ;
+        collidePlaced(collector, settings, child.shape, shapeB, placements);
     }
 }
 
-function collideShapeVsCompound(
+const collideCompoundVsShape: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideCompoundVsShapePlaced);
+
+function collideShapeVsCompoundPlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
+    // biome-ignore format: pretty
+    const subShapeIdA = placements[0], subShapeIdBitsA = placements[1];
+    // biome-ignore format: pretty
+    const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+    // biome-ignore format: pretty
+    const quatAX = placements[5], quatAY = placements[6], quatAZ = placements[7], quatAW = placements[8];
+    // biome-ignore format: pretty
+    const scaleAX = placements[9], scaleAY = placements[10], scaleAZ = placements[11];
+    // biome-ignore format: pretty
+    const subShapeIdB = placements[12], subShapeIdBitsB = placements[13];
+    // biome-ignore format: pretty
+    const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+    // biome-ignore format: pretty
+    const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+    // biome-ignore format: pretty
+    const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
+
     const compound = shapeB as CompoundShape;
 
     // a's bounds in b's unscaled space, held in locals as a nested compound rewrites the scratch
     const queryBounds = _queryBounds;
-    // biome-ignore format: pretty
-    boundsInCompoundSpace(
-        queryBounds, shapeA,
-        posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ,
-        posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ,
-        settings.maxSeparationDistance,
-    );
+    placedBoundsInCompoundSpace(queryBounds, shapeA, placements, 0, PLACEMENT_B, settings);
     const queryMinX = queryBounds[0];
     const queryMinY = queryBounds[1];
     const queryMinZ = queryBounds[2];
@@ -883,49 +904,50 @@ function collideShapeVsCompound(
         subShape.pushIndex(_subShapeIdBuilder, _subShapeIdBuilder, childIndex, compound.children.length);
 
         // accumulate transform
-        vec3.set(_posB, posBX, posBY, posBZ);
-        quat.set(_quatB, quatBX, quatBY, quatBZ, quatBW);
-        vec3.set(_transformedTranslation, child.position[0] * scaleBX, child.position[1] * scaleBY, child.position[2] * scaleBZ);
+        _posB[0] = posBX;
+        _posB[1] = posBY;
+        _posB[2] = posBZ;
+        _quatB[0] = quatBX;
+        _quatB[1] = quatBY;
+        _quatB[2] = quatBZ;
+        _quatB[3] = quatBW;
+        _transformedTranslation[0] = child.position[0] * scaleBX;
+        _transformedTranslation[1] = child.position[1] * scaleBY;
+        _transformedTranslation[2] = child.position[2] * scaleBZ;
         vec3.transformQuat(_transformedTranslation, _transformedTranslation, _quatB);
         vec3.add(_worldPos, _posB, _transformedTranslation);
         quat.multiply(_worldRot, _quatB, child.quaternion);
         const childScale = transformScale(_childScale, child.quaternion, scaleBX, scaleBY, scaleBZ);
 
-        const fn = collisionDispatch.collideFns.get(shapeA.type)?.get(child.shape.type);
-        if (fn) {
-            fn(
-                collector,
-                settings,
-                shapeA,
-                subShapeIdA,
-                subShapeIdBitsA,
-                posAX,
-                posAY,
-                posAZ,
-                quatAX,
-                quatAY,
-                quatAZ,
-                quatAW,
-                scaleAX,
-                scaleAY,
-                scaleAZ,
-                child.shape,
-                _subShapeIdBuilder.value,
-                _subShapeIdBuilder.currentBit,
-                _worldPos[0],
-                _worldPos[1],
-                _worldPos[2],
-                _worldRot[0],
-                _worldRot[1],
-                _worldRot[2],
-                _worldRot[3],
-                childScale[0],
-                childScale[1],
-                childScale[2],
-            );
-        }
+        placements[0] = subShapeIdA;
+        placements[1] = subShapeIdBitsA;
+        placements[2] = posAX;
+        placements[3] = posAY;
+        placements[4] = posAZ;
+        placements[5] = quatAX;
+        placements[6] = quatAY;
+        placements[7] = quatAZ;
+        placements[8] = quatAW;
+        placements[9] = scaleAX;
+        placements[10] = scaleAY;
+        placements[11] = scaleAZ;
+        placements[12] = _subShapeIdBuilder.value;
+        placements[13] = _subShapeIdBuilder.currentBit;
+        placements[14] = _worldPos[0];
+        placements[15] = _worldPos[1];
+        placements[16] = _worldPos[2];
+        placements[17] = _worldRot[0];
+        placements[18] = _worldRot[1];
+        placements[19] = _worldRot[2];
+        placements[20] = _worldRot[3];
+        placements[21] = childScale[0];
+        placements[22] = childScale[1];
+        placements[23] = childScale[2];
+        collidePlaced(collector, settings, shapeA, child.shape, placements);
     }
 }
+
+const collideShapeVsCompound: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideShapeVsCompoundPlaced);
 
 /* cast shape */
 

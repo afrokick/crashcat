@@ -6,7 +6,9 @@ import type { CastRayCollector, CastRaySettings } from '../collision/cast-ray-vs
 import type { CastShapeCollector, CastShapeSettings } from '../collision/cast-shape-vs-shape';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape';
+import { collidePlaced, type Placements, placedCollideFn } from '../collision/placed-collide';
 import {
+    type CollideShapeVsShapeFn,
     collisionDispatch,
     defineShape,
     type GetLeafShapeResult,
@@ -290,36 +292,16 @@ function collidePointVsScaled(
 
 /* collide shape */
 
-function collideScaledVsShape(
+function collideScaledVsShapePlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
+    // biome-ignore format: pretty
+    const scaleAX = placements[9], scaleAY = placements[10], scaleAZ = placements[11];
+
     const scaled = shapeA as ScaledShape;
 
     // accumulate scale
@@ -327,72 +309,24 @@ function collideScaledVsShape(
     const newScaleAY = scaleAY * scaled.scale[1];
     const newScaleAZ = scaleAZ * scaled.scale[2];
 
-    const fn = collisionDispatch.collideFns.get(scaled.shape.type)?.get(shapeB.type);
-
-    if (!fn) return;
-
-    fn(
-        collector,
-        settings,
-        scaled.shape,
-        subShapeIdA,
-        subShapeIdBitsA,
-        posAX,
-        posAY,
-        posAZ,
-        quatAX,
-        quatAY,
-        quatAZ,
-        quatAW,
-        newScaleAX,
-        newScaleAY,
-        newScaleAZ,
-        shapeB,
-        subShapeIdB,
-        subShapeIdBitsB,
-        posBX,
-        posBY,
-        posBZ,
-        quatBX,
-        quatBY,
-        quatBZ,
-        quatBW,
-        scaleBX,
-        scaleBY,
-        scaleBZ,
-    );
+    placements[9] = newScaleAX;
+    placements[10] = newScaleAY;
+    placements[11] = newScaleAZ;
+    collidePlaced(collector, settings, scaled.shape, shapeB, placements);
 }
 
-function collideShapeVsScaled(
+const collideScaledVsShape: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideScaledVsShapePlaced);
+
+function collideShapeVsScaledPlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
+    // biome-ignore format: pretty
+    const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
+
     const scaled = shapeB as ScaledShape;
 
     // accumulate scale
@@ -400,41 +334,13 @@ function collideShapeVsScaled(
     const newScaleBY = scaleBY * scaled.scale[1];
     const newScaleBZ = scaleBZ * scaled.scale[2];
 
-    const fn = collisionDispatch.collideFns.get(shapeA.type)?.get(scaled.shape.type);
-
-    if (!fn) return;
-
-    fn(
-        collector,
-        settings,
-        shapeA,
-        subShapeIdA,
-        subShapeIdBitsA,
-        posAX,
-        posAY,
-        posAZ,
-        quatAX,
-        quatAY,
-        quatAZ,
-        quatAW,
-        scaleAX,
-        scaleAY,
-        scaleAZ,
-        scaled.shape,
-        subShapeIdB,
-        subShapeIdBitsB,
-        posBX,
-        posBY,
-        posBZ,
-        quatBX,
-        quatBY,
-        quatBZ,
-        quatBW,
-        newScaleBX,
-        newScaleBY,
-        newScaleBZ,
-    );
+    placements[21] = newScaleBX;
+    placements[22] = newScaleBY;
+    placements[23] = newScaleBZ;
+    collidePlaced(collector, settings, shapeA, scaled.shape, placements);
 }
+
+const collideShapeVsScaled: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideShapeVsScaledPlaced);
 
 /* cast shape */
 
