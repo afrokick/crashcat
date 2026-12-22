@@ -801,9 +801,6 @@ const _narrowphase_tempManifold = /* @__PURE__ */ manifold.createContactManifold
 const _bodyPairCache_invRA = /* @__PURE__ */ quat.create();
 const _bodyPairCache_deltaPos = /* @__PURE__ */ vec3.create();
 const _bodyPairCache_deltaRot = /* @__PURE__ */ quat.create();
-const _bodyPairCache_diff = /* @__PURE__ */ vec3.create();
-const _bodyPairCache_cachedPos = /* @__PURE__ */ vec3.create();
-const _bodyPairCache_cachedRot = /* @__PURE__ */ quat.create();
 
 /**
  * Compute the relative pose of body B in body A's local frame.
@@ -852,24 +849,22 @@ function getContactsFromCache(
     // read valid=1 but the chain was emptied, so narrowphase must run clean.
     if (world.pairs.firstContact[pairRecordIndex] === contacts.INVALID_CONTACT_KEY) return false;
 
-    // read the cached relative pose from the record's pose-cache block
-    _bodyPairCache_cachedPos[0] = poseCache[cacheBase + pairs.CACHE_DP];
-    _bodyPairCache_cachedPos[1] = poseCache[cacheBase + pairs.CACHE_DP + 1];
-    _bodyPairCache_cachedPos[2] = poseCache[cacheBase + pairs.CACHE_DP + 2];
-
-    _bodyPairCache_cachedRot[0] = poseCache[cacheBase + pairs.CACHE_DR];
-    _bodyPairCache_cachedRot[1] = poseCache[cacheBase + pairs.CACHE_DR + 1];
-    _bodyPairCache_cachedRot[2] = poseCache[cacheBase + pairs.CACHE_DR + 2];
-    _bodyPairCache_cachedRot[3] = poseCache[cacheBase + pairs.CACHE_DR + 3];
-
     // |currDeltaPos - cachedDeltaPos|² <= threshold
-    vec3.sub(_bodyPairCache_diff, currDeltaPos, _bodyPairCache_cachedPos);
-    if (vec3.squaredLength(_bodyPairCache_diff) > world.settings.narrowphase.bodyPairCacheMaxDeltaPositionSq) {
+    // this and the dot are written out: a call that is not inlined returns a number as a heap allocation
+    const dx = currDeltaPos[0] - poseCache[cacheBase + pairs.CACHE_DP];
+    const dy = currDeltaPos[1] - poseCache[cacheBase + pairs.CACHE_DP + 1];
+    const dz = currDeltaPos[2] - poseCache[cacheBase + pairs.CACHE_DP + 2];
+    if (dx * dx + dy * dy + dz * dz > world.settings.narrowphase.bodyPairCacheMaxDeltaPositionSq) {
         return false;
     }
 
     // |dot(currDeltaRot, cachedDeltaRot)| >= cos(maxAngle/2)
-    const rotDot = Math.abs(quat.dot(currDeltaRot, _bodyPairCache_cachedRot));
+    const rotDot = Math.abs(
+        currDeltaRot[0] * poseCache[cacheBase + pairs.CACHE_DR] +
+            currDeltaRot[1] * poseCache[cacheBase + pairs.CACHE_DR + 1] +
+            currDeltaRot[2] * poseCache[cacheBase + pairs.CACHE_DR + 2] +
+            currDeltaRot[3] * poseCache[cacheBase + pairs.CACHE_DR + 3],
+    );
     if (rotDot < world.settings.narrowphase.bodyPairCacheCosMaxDeltaRotationDiv2) {
         return false;
     }

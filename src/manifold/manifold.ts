@@ -434,18 +434,8 @@ function clipFacesToManifold(
             clipPolyVsPoly(clippedFace, shape2Face, shape1Face, penetrationAxis);
         } else {
             // polygon vs edge of face 1
-            const edgeV1 = vec3.set(
-                _manifoldBetweenTwoFaces_edgeV1,
-                shape1Face.vertices[0],
-                shape1Face.vertices[1],
-                shape1Face.vertices[2],
-            );
-            const edgeV2 = vec3.set(
-                _manifoldBetweenTwoFaces_edgeV2,
-                shape1Face.vertices[3],
-                shape1Face.vertices[4],
-                shape1Face.vertices[5],
-            );
+            const edgeV1 = vec3.fromBuffer(_manifoldBetweenTwoFaces_edgeV1, shape1Face.vertices, 0);
+            const edgeV2 = vec3.fromBuffer(_manifoldBetweenTwoFaces_edgeV2, shape1Face.vertices, 3);
             clipPolyVsEdge(clippedFace, shape2Face, edgeV1, edgeV2, penetrationAxis);
         }
 
