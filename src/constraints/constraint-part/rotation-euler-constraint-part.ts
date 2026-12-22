@@ -275,7 +275,7 @@ const _applyVel_angularImpulseB = /* @__PURE__ */ vec3.create();
  */
 function applyVelocityStep(part: RotationEulerConstraintPart, bodyA: RigidBody, bodyB: RigidBody, lambda: Vec3): boolean {
     // check for zero impulse
-    if (vec3.squaredLength(lambda) === 0) {
+    if (lambda[0] * lambda[0] + lambda[1] * lambda[1] + lambda[2] * lambda[2] === 0) {
         return false;
     }
 
@@ -342,18 +342,24 @@ export function solvePositionConstraint(
 
     // extract error from quaternion
     // for small angles: error ≈ 2 * [x, y, z]
+    // written out from here on, not vec3 calls: a fractional number passed to or returned from a call that is not inlined
+    // is a heap allocation
     const error = _solvePos_error;
-    vec3.set(error, 2 * diff[0], 2 * diff[1], 2 * diff[2]);
+    error[0] = 2 * diff[0];
+    error[1] = 2 * diff[1];
+    error[2] = 2 * diff[2];
 
     // check for zero error
-    if (vec3.squaredLength(error) < 1e-12) {
+    if (error[0] * error[0] + error[1] * error[1] + error[2] * error[2] < 1e-12) {
         return false;
     }
 
     // compute lambda: λ = -K * β * error (3x3 only)
     const lambda = _solvePos_lambda;
     mat4.multiply3x3Vec(lambda, part.effectiveMass, error);
-    vec3.scale(lambda, lambda, -baumgarte);
+    lambda[0] *= -baumgarte;
+    lambda[1] *= -baumgarte;
+    lambda[2] *= -baumgarte;
 
     // apply rotation correction using body step functions
     // body a: subtract rotation (3x3 only)

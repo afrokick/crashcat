@@ -1,10 +1,6 @@
 import type { Vec3 } from 'math';
 import { vec3 } from 'math';
-import {
-    addAngularVelocityStep,
-    multiplyWorldSpaceInverseInertiaByVector,
-    subAngularVelocityStep,
-} from '../../body/motion-properties';
+import { multiplyWorldSpaceInverseInertiaByVector } from '../../body/motion-properties';
 import { MotionType } from '../../body/motion-type';
 import type { RigidBody } from '../../body/rigid-body';
 import { addRotationStep, subRotationStep } from '../../body/rigid-body-step';
@@ -88,13 +84,16 @@ export function isActive(part: AngleConstraintPart): boolean {
 const _calc_invI1_Axis = /* @__PURE__ */ vec3.create();
 const _calc_invI2_Axis = /* @__PURE__ */ vec3.create();
 
-/** helper to calculate inverse effective mass */
+/**
+ * calculate the cached I^-1 * axis terms, and the inverse effective mass into part.effectiveMass for the caller to invert:
+ * as the result of a call that is not inlined it would be a heap allocation
+ */
 function calculateInverseEffectiveMass(
     part: AngleConstraintPart,
     bodyA: RigidBody,
     bodyB: RigidBody,
     worldSpaceAxis: Vec3,
-): number {
+): void {
     const ax = worldSpaceAxis[0];
     const ay = worldSpaceAxis[1];
     const az = worldSpaceAxis[2];
@@ -138,7 +137,7 @@ function calculateInverseEffectiveMass(
     const sumX = i1x + i2x;
     const sumY = i1y + i2y;
     const sumZ = i1z + i2z;
-    return ax * sumX + ay * sumY + az * sumZ;
+    part.effectiveMass = ax * sumX + ay * sumY + az * sumZ;
 }
 
 /**
@@ -156,7 +155,8 @@ export function calculateConstraintProperties(
     worldSpaceAxis: Vec3,
     bias = 0,
 ): void {
-    const invEffectiveMass = calculateInverseEffectiveMass(part, bodyA, bodyB, worldSpaceAxis);
+    calculateInverseEffectiveMass(part, bodyA, bodyB, worldSpaceAxis);
+    const invEffectiveMass = part.effectiveMass;
 
     if (invEffectiveMass < MIN_NORMAL) {
         deactivate(part);
@@ -189,7 +189,8 @@ export function calculateConstraintPropertiesWithFrequencyAndDamping(
     frequency: number,
     damping: number,
 ): void {
-    const invEffectiveMass = calculateInverseEffectiveMass(part, bodyA, bodyB, worldSpaceAxis);
+    calculateInverseEffectiveMass(part, bodyA, bodyB, worldSpaceAxis);
+    const invEffectiveMass = part.effectiveMass;
 
     if (invEffectiveMass < MIN_NORMAL) {
         deactivate(part);
@@ -229,7 +230,8 @@ export function calculateConstraintPropertiesWithStiffnessAndDamping(
     stiffness: number,
     damping: number,
 ): void {
-    const invEffectiveMass = calculateInverseEffectiveMass(part, bodyA, bodyB, worldSpaceAxis);
+    calculateInverseEffectiveMass(part, bodyA, bodyB, worldSpaceAxis);
+    const invEffectiveMass = part.effectiveMass;
 
     if (invEffectiveMass < MIN_NORMAL) {
         deactivate(part);
@@ -268,7 +270,8 @@ export function calculateConstraintPropertiesWithSettings(
     C: number,
     settings: SpringSettings,
 ): void {
-    const invEffectiveMass = calculateInverseEffectiveMass(part, bodyA, bodyB, worldSpaceAxis);
+    calculateInverseEffectiveMass(part, bodyA, bodyB, worldSpaceAxis);
+    const invEffectiveMass = part.effectiveMass;
 
     if (invEffectiveMass < MIN_NORMAL) {
         deactivate(part);
@@ -309,7 +312,8 @@ export function calculateConstraintPropertiesWithSettingsForMotor(
     C: number,
     settings: SpringSettings,
 ): void {
-    const invEffectiveMass = calculateInverseEffectiveMass(part, bodyA, bodyB, worldSpaceAxis);
+    calculateInverseEffectiveMass(part, bodyA, bodyB, worldSpaceAxis);
+    const invEffectiveMass = part.effectiveMass;
 
     if (invEffectiveMass < MIN_NORMAL) {
         deactivate(part);
@@ -325,16 +329,22 @@ export function calculateConstraintPropertiesWithSettingsForMotor(
     }
 }
 
-const _ws_angularDelta = /* @__PURE__ */ vec3.create();
+/** the impulse applyVelocityStep applies, kept here as an argument of a call that is not inlined is a heap allocation */
+const _velocityStep_lambda = [0.5];
 
 /** apply warm start impulse from previous frame */
 export function warmStart(part: AngleConstraintPart, bodyA: RigidBody, bodyB: RigidBody, warmStartImpulseRatio: number): void {
     part.totalLambda *= warmStartImpulseRatio;
-    applyVelocityStep(part, bodyA, bodyB, part.totalLambda);
+    _velocityStep_lambda[0] = part.totalLambda;
+    applyVelocityStep(part, bodyA, bodyB);
 }
 
-/** Internal helper to apply velocity step */
-function applyVelocityStep(part: AngleConstraintPart, bodyA: RigidBody, bodyB: RigidBody, lambda: number): boolean {
+/**
+ * Internal helper to apply velocity step, with the impulse in _velocityStep_lambda.
+ * The vector math is written out: a call that takes the impulse would allocate wherever it is not inlined.
+ */
+function applyVelocityStep(part: AngleConstraintPart, bodyA: RigidBody, bodyB: RigidBody): boolean {
+    const lambda = _velocityStep_lambda[0];
     if (lambda === 0) {
         return false;
     }
@@ -342,70 +352,34 @@ function applyVelocityStep(part: AngleConstraintPart, bodyA: RigidBody, bodyB: R
     // apply impulse: P = J^T * lambda
     // body a: ω -= lambda * I1^-1 * axis
     if (bodyA.motionType === MotionType.DYNAMIC) {
-        vec3.scale(_ws_angularDelta, part.invI1_Axis, lambda);
-        subAngularVelocityStep(bodyA.motionProperties, _ws_angularDelta);
+        const w = bodyA.motionProperties.angularVelocity;
+        w[0] -= part.invI1_Axis[0] * lambda;
+        w[1] -= part.invI1_Axis[1] * lambda;
+        w[2] -= part.invI1_Axis[2] * lambda;
     }
 
     // body b: ω += lambda * I2^-1 * axis
     if (bodyB.motionType === MotionType.DYNAMIC) {
-        vec3.scale(_ws_angularDelta, part.invI2_Axis, lambda);
-        addAngularVelocityStep(bodyB.motionProperties, _ws_angularDelta);
+        const w = bodyB.motionProperties.angularVelocity;
+        w[0] += part.invI2_Axis[0] * lambda;
+        w[1] += part.invI2_Axis[1] * lambda;
+        w[2] += part.invI2_Axis[2] * lambda;
     }
 
     return true;
 }
 
 /**
- * Solve the velocity constraint.
+ * Solve the velocity constraint, with the impulse limits (N m s) read from part.minLambda / part.maxLambda.
  * Enforces d/dt C(...) = 0 where C is the constraint equation.
+ *
+ * The limits are often computed per call (torque * deltaTime); passing them as arguments to a call the
+ * engine does not inline allocates a boxed number for each, once per velocity iteration.
  * @param part the constraint part
  * @param bodyA first body
  * @param bodyB second body
  * @param worldSpaceAxis axis of rotation (normalized)
- * @param minLambda minimum angular impulse (N m s)
- * @param maxLambda maximum angular impulse (N m s)
  * @returns true if impulse was applied
- */
-export function solveVelocityConstraint(
-    part: AngleConstraintPart,
-    bodyA: RigidBody,
-    bodyB: RigidBody,
-    worldSpaceAxis: Vec3,
-    minLambda: number,
-    maxLambda: number,
-): boolean {
-    if (!isActive(part)) {
-        return false;
-    }
-
-    // get angular velocities
-    const mpA = bodyA.motionType !== MotionType.STATIC ? bodyA.motionProperties : null;
-    const mpB = bodyB.motionType !== MotionType.STATIC ? bodyB.motionProperties : null;
-
-    // calculate J * v = axis · (ω1 - ω2)
-    let jv = 0;
-    if (mpA) {
-        jv += vec3.dot(worldSpaceAxis, mpA.angularVelocity);
-    }
-    if (mpB) {
-        jv -= vec3.dot(worldSpaceAxis, mpB.angularVelocity);
-    }
-
-    // calculate lambda: lambda = -K^-1 * (J v + b)
-    const lambda = part.effectiveMass * (jv - getSpringBias(part.springPart, part.totalLambda));
-
-    // clamp impulse
-    const newLambda = Math.max(minLambda, Math.min(maxLambda, part.totalLambda + lambda));
-    const deltaLambda = newLambda - part.totalLambda;
-    part.totalLambda = newLambda;
-
-    return applyVelocityStep(part, bodyA, bodyB, deltaLambda);
-}
-
-/**
- * Same as solveVelocityConstraint, with the impulse limits read from part.minLambda / part.maxLambda.
- * The limits are often computed per call (torque * deltaTime); passing them as arguments to a call the
- * engine does not inline allocates a boxed number for each, once per velocity iteration.
  */
 export function solveVelocityConstraintWithLimits(
     part: AngleConstraintPart,
@@ -417,24 +391,26 @@ export function solveVelocityConstraintWithLimits(
         return false;
     }
 
-    const mpA = bodyA.motionType !== MotionType.STATIC ? bodyA.motionProperties : null;
-    const mpB = bodyB.motionType !== MotionType.STATIC ? bodyB.motionProperties : null;
-
+    // calculate J * v = axis · (ω1 - ω2)
     let jv = 0;
-    if (mpA) {
-        jv += vec3.dot(worldSpaceAxis, mpA.angularVelocity);
+    if (bodyA.motionType !== MotionType.STATIC) {
+        const w = bodyA.motionProperties.angularVelocity;
+        jv += worldSpaceAxis[0] * w[0] + worldSpaceAxis[1] * w[1] + worldSpaceAxis[2] * w[2];
     }
-    if (mpB) {
-        jv -= vec3.dot(worldSpaceAxis, mpB.angularVelocity);
+    if (bodyB.motionType !== MotionType.STATIC) {
+        const w = bodyB.motionProperties.angularVelocity;
+        jv -= worldSpaceAxis[0] * w[0] + worldSpaceAxis[1] * w[1] + worldSpaceAxis[2] * w[2];
     }
 
+    // calculate lambda: lambda = -K^-1 * (J v + b)
     const lambda = part.effectiveMass * (jv - getSpringBias(part.springPart, part.totalLambda));
 
+    // clamp impulse
     const newLambda = Math.max(part.minLambda, Math.min(part.maxLambda, part.totalLambda + lambda));
-    const deltaLambda = newLambda - part.totalLambda;
+    _velocityStep_lambda[0] = newLambda - part.totalLambda;
     part.totalLambda = newLambda;
 
-    return applyVelocityStep(part, bodyA, bodyB, deltaLambda);
+    return applyVelocityStep(part, bodyA, bodyB);
 }
 
 const _pos_angularDelta = /* @__PURE__ */ vec3.create();
@@ -469,13 +445,17 @@ export function solvePositionConstraint(
     // apply position correction
     // body a: Δq -= lambda * I1^-1 * axis
     if (bodyA.motionType === MotionType.DYNAMIC) {
-        vec3.scale(_pos_angularDelta, part.invI1_Axis, lambda);
+        _pos_angularDelta[0] = part.invI1_Axis[0] * lambda;
+        _pos_angularDelta[1] = part.invI1_Axis[1] * lambda;
+        _pos_angularDelta[2] = part.invI1_Axis[2] * lambda;
         subRotationStep(bodyA, _pos_angularDelta);
     }
 
     // body b: Δq += lambda * I2^-1 * axis
     if (bodyB.motionType === MotionType.DYNAMIC) {
-        vec3.scale(_pos_angularDelta, part.invI2_Axis, lambda);
+        _pos_angularDelta[0] = part.invI2_Axis[0] * lambda;
+        _pos_angularDelta[1] = part.invI2_Axis[1] * lambda;
+        _pos_angularDelta[2] = part.invI2_Axis[2] * lambda;
         addRotationStep(bodyB, _pos_angularDelta);
     }
 

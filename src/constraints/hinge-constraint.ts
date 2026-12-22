@@ -683,34 +683,21 @@ function solveVelocity(constraint: HingeConstraint, bodies: Bodies, deltaTime: n
     let limit = false;
 
     // solve motor
-    if (angleConstraintPart.isActive(constraint.motorConstraintPart)) {
+    const motorPart = constraint.motorConstraintPart;
+    if (angleConstraintPart.isActive(motorPart)) {
         switch (constraint.motorState) {
-            case MotorState.OFF: {
-                const maxLambda = constraint.maxFrictionTorque * deltaTime;
-                motor = angleConstraintPart.solveVelocityConstraint(
-                    constraint.motorConstraintPart,
-                    bodyA,
-                    bodyB,
-                    constraint.worldSpaceHingeAxis1,
-                    -maxLambda,
-                    maxLambda,
-                );
+            case MotorState.OFF:
+                motorPart.maxLambda = constraint.maxFrictionTorque * deltaTime;
+                motorPart.minLambda = -motorPart.maxLambda;
                 break;
-            }
             case MotorState.VELOCITY:
             case MotorState.POSITION:
-            case MotorState.POSITION_AND_VELOCITY: {
-                motor = angleConstraintPart.solveVelocityConstraint(
-                    constraint.motorConstraintPart,
-                    bodyA,
-                    bodyB,
-                    constraint.worldSpaceHingeAxis1,
-                    deltaTime * constraint.motorSettings.minTorqueLimit,
-                    deltaTime * constraint.motorSettings.maxTorqueLimit,
-                );
+            case MotorState.POSITION_AND_VELOCITY:
+                motorPart.minLambda = deltaTime * constraint.motorSettings.minTorqueLimit;
+                motorPart.maxLambda = deltaTime * constraint.motorSettings.maxTorqueLimit;
                 break;
-            }
         }
+        motor = angleConstraintPart.solveVelocityConstraintWithLimits(motorPart, bodyA, bodyB, constraint.worldSpaceHingeAxis1);
     }
 
     // solve point constraint
@@ -720,29 +707,20 @@ function solveVelocity(constraint: HingeConstraint, bodies: Bodies, deltaTime: n
     rot = hingeRotationConstraintPart.solveVelocityConstraint(constraint.rotationConstraintPart, bodyA, bodyB);
 
     // solve rotation limits
-    if (angleConstraintPart.isActive(constraint.rotationLimitsConstraintPart)) {
-        let minLambda: number;
-        let maxLambda: number;
-
+    const limitPart = constraint.rotationLimitsConstraintPart;
+    if (angleConstraintPart.isActive(limitPart)) {
         if (constraint.limitsMin === constraint.limitsMax) {
-            minLambda = -Infinity;
-            maxLambda = Infinity;
+            limitPart.minLambda = -Infinity;
+            limitPart.maxLambda = Infinity;
         } else if (isMinLimitClosest(constraint)) {
-            minLambda = 0;
-            maxLambda = Infinity;
+            limitPart.minLambda = 0;
+            limitPart.maxLambda = Infinity;
         } else {
-            minLambda = -Infinity;
-            maxLambda = 0;
+            limitPart.minLambda = -Infinity;
+            limitPart.maxLambda = 0;
         }
 
-        limit = angleConstraintPart.solveVelocityConstraint(
-            constraint.rotationLimitsConstraintPart,
-            bodyA,
-            bodyB,
-            constraint.worldSpaceHingeAxis1,
-            minLambda,
-            maxLambda,
-        );
+        limit = angleConstraintPart.solveVelocityConstraintWithLimits(limitPart, bodyA, bodyB, constraint.worldSpaceHingeAxis1);
     }
 
     return motor || pos || rot || limit;

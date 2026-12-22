@@ -250,10 +250,13 @@ const _applyVel_angularStep = /* @__PURE__ */ vec3.create();
  *
  * Linear impulse: ΔP = λ
  * Angular impulse: ΔL = [r]× * λ = I^-1 * [r]× * λ (precomputed)
+ *
+ * The scaling is written out, here and in the position solve: a fractional number passed to or returned from a call that is
+ * not inlined is a heap allocation.
  */
 function applyVelocityStep(part: PointConstraintPart, bodyA: RigidBody, bodyB: RigidBody, lambda: Vec3): boolean {
     // check for zero impulse
-    if (vec3.squaredLength(lambda) === 0) {
+    if (lambda[0] * lambda[0] + lambda[1] * lambda[1] + lambda[2] * lambda[2] === 0) {
         return false;
     }
 
@@ -262,7 +265,9 @@ function applyVelocityStep(part: PointConstraintPart, bodyA: RigidBody, bodyB: R
         const mp1 = bodyA.motionProperties;
 
         // linear: v -= λ * invMass (locked translation axes stay zero)
-        vec3.scale(_applyVel_linearStep, lambda, mp1.invMass);
+        _applyVel_linearStep[0] = lambda[0] * mp1.invMass;
+        _applyVel_linearStep[1] = lambda[1] * mp1.invMass;
+        _applyVel_linearStep[2] = lambda[2] * mp1.invMass;
         motionProperties.subLinearVelocityStep(mp1, _applyVel_linearStep);
 
         // angular: w -= I^-1 * [r1]× * λ (3x3 only)
@@ -275,7 +280,9 @@ function applyVelocityStep(part: PointConstraintPart, bodyA: RigidBody, bodyB: R
         const mp2 = bodyB.motionProperties;
 
         // linear: v += λ * invMass (locked translation axes stay zero)
-        vec3.scale(_applyVel_linearStep, lambda, mp2.invMass);
+        _applyVel_linearStep[0] = lambda[0] * mp2.invMass;
+        _applyVel_linearStep[1] = lambda[1] * mp2.invMass;
+        _applyVel_linearStep[2] = lambda[2] * mp2.invMass;
         motionProperties.addLinearVelocityStep(mp2, _applyVel_linearStep);
 
         // angular: w += I^-1 * [r2]× * λ (3x3 only)
@@ -321,14 +328,16 @@ export function solvePositionConstraint(
     vec3.sub(separation, separation, part.r1);
 
     // check for zero separation (use small epsilon for floating point)
-    if (vec3.squaredLength(separation) < 1e-12) {
+    if (separation[0] * separation[0] + separation[1] * separation[1] + separation[2] * separation[2] < 1e-12) {
         return false;
     }
 
     // compute lambda: λ = -K * β * C (3x3 only)
     const lambda = _solvePos_lambda;
     mat4.multiply3x3Vec(lambda, part.effectiveMass, separation);
-    vec3.scale(lambda, lambda, -baumgarte);
+    lambda[0] *= -baumgarte;
+    lambda[1] *= -baumgarte;
+    lambda[2] *= -baumgarte;
 
     // apply position correction using body step functions
     // These handle DOF constraints and proper quaternion integration
@@ -339,7 +348,9 @@ export function solvePositionConstraint(
 
         // linear: position -= λ * invMass
         const linearStep = _solvePos_linearStep;
-        vec3.scale(linearStep, lambda, mp1.invMass);
+        linearStep[0] = lambda[0] * mp1.invMass;
+        linearStep[1] = lambda[1] * mp1.invMass;
+        linearStep[2] = lambda[2] * mp1.invMass;
         subPositionStep(bodyA, linearStep);
 
         // angular: rotation -= I^-1 * [r1]× * λ (3x3 only)
@@ -354,7 +365,9 @@ export function solvePositionConstraint(
 
         // linear: position += λ * invMass
         const linearStep = _solvePos_linearStep;
-        vec3.scale(linearStep, lambda, mp2.invMass);
+        linearStep[0] = lambda[0] * mp2.invMass;
+        linearStep[1] = lambda[1] * mp2.invMass;
+        linearStep[2] = lambda[2] * mp2.invMass;
         addPositionStep(bodyB, linearStep);
 
         // angular: rotation += I^-1 * [r2]× * λ (3x3 only)
