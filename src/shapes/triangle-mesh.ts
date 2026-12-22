@@ -47,6 +47,7 @@ import {
     stepSupportsEPA,
     stepSupportsGJK,
 } from '../collision/penetration';
+import { PLACEMENT_B, type Placements, placedCollideFn, readPlacement } from '../collision/placed-collide';
 import { createSimplex } from '../collision/simplex';
 import { FEATURE_TO_ACTIVE_EDGES, rayCylinder, raySphereFromOrigin } from '../collision/sphere-triangle';
 import { createSupport, SupportFunctionMode, setTriangleSupport } from '../collision/support';
@@ -54,6 +55,7 @@ import { createClosestPointOnTriangleResult, getClosestPointOnTriangle } from '.
 import { assert } from '../utils/assert';
 import { isScaleInsideOut, transformFaceWithMat4RotationTranslation, transformFaceWithMat4Scale } from '../utils/face';
 import {
+    type CollideShapeVsShapeFn,
     defineShape,
     getShapeSupportingFace,
     type Shape,
@@ -631,7 +633,10 @@ function collidePointVsTriangleMesh(
  * bring a box from the mesh's scaled local space into the unscaled space its bvh is built in.
  * a negative scale component swaps that axis' min and max, so they are re-ordered.
  */
-function divideBoxByScale(box: Box3, scaleX: number, scaleY: number, scaleZ: number): void {
+function divideBoxByScale(box: Box3, scale: Vec3): void {
+    const scaleX = scale[0];
+    const scaleY = scale[1];
+    const scaleZ = scale[2];
     if (scaleX === 1 && scaleY === 1 && scaleZ === 1) return;
 
     const x0 = box[0] / scaleX;
@@ -646,6 +651,11 @@ function divideBoxByScale(box: Box3, scaleX: number, scaleY: number, scaleZ: num
     const z1 = box[5] / scaleZ;
     box[2] = z0 < z1 ? z0 : z1;
     box[5] = z0 < z1 ? z1 : z0;
+}
+
+/** whether two vectors point into the same half space */
+function isSameDirection(a: Vec3, b: Vec3): boolean {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0.0;
 }
 
 /** transform a point by an affine matrix (rotation, scale, translation): no projective divide */
@@ -797,7 +807,7 @@ function castConvexVsTriangleMesh(
     // displacement below are the unscaled-space copies
     box3.scale(_castConvexVsTriangleMesh_sweptAABB, shapeA.aabb, _castConvexVsTriangleMesh_scaleA);
     box3.transformMat4(_castConvexVsTriangleMesh_sweptAABB, _castConvexVsTriangleMesh_sweptAABB, castTransform);
-    divideBoxByScale(_castConvexVsTriangleMesh_sweptAABB, scaleBX, scaleBY, scaleBZ);
+    divideBoxByScale(_castConvexVsTriangleMesh_sweptAABB, _castConvexVsTriangleMesh_scaleB);
     vec3.set(
         _castConvexVsTriangleMesh_walkDisplacement,
         _castConvexVsTriangleMesh_displacementInB[0] / scaleBX,
@@ -1292,39 +1302,31 @@ const _collideConvexVsTriangleMesh_triangleSupport = /* @__PURE__ */ createSuppo
 // a size counter (no pop()/length churn, stays packed).
 const _collideConvexVsTriangleMesh_stackNodes: number[] = [];
 const _collideConvexVsTriangleMesh_queryCenter = /* @__PURE__ */ vec3.create();
-const _collideConvexVsTriangleMesh_nodeCenter = /* @__PURE__ */ vec3.create();
 const _collideConvexVsTriangleMesh_triangleAABB = /* @__PURE__ */ box3.create();
 
-function collideConvexVsTriangleMesh(
+/** a function of its own as the triangle loop is too large to have anything inlined, where the sub shape id would be a heap allocation */
+function setConvexVsTriangleFaceA(shapeA: Shape, faceDirection: Vec3): void {
+    getShapeSupportingFace(
+        _collideConvexVsTriangleMesh_collideShapeHit.faceA,
+        shapeA,
+        _collideConvexVsTriangleMesh_collideShapeHit.subShapeIdA,
+        faceDirection,
+        _collideConvexVsTriangleMesh_mat4_AtoWorld,
+        _collideConvexVsTriangleMesh_scaleA,
+    );
+}
+
+function collideConvexVsTriangleMeshPlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    _subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
+    const subShapeIdA = placements[0];
+    // biome-ignore format: pretty
+    const subShapeIdB = placements[12], subShapeIdBitsB = placements[13];
+
     const meshShape = shapeB as TriangleMeshShape;
 
     const buffer = meshShape.bvh.buffer;
@@ -1334,13 +1336,20 @@ function collideConvexVsTriangleMesh(
         return;
     }
 
-    vec3.set(_collideConvexVsTriangleMesh_posA, posAX, posAY, posAZ);
-    quat.set(_collideConvexVsTriangleMesh_quatA, quatAX, quatAY, quatAZ, quatAW);
-    vec3.set(_collideConvexVsTriangleMesh_scaleA, scaleAX, scaleAY, scaleAZ);
-
-    vec3.set(_collideConvexVsTriangleMesh_posB, posBX, posBY, posBZ);
-    quat.set(_collideConvexVsTriangleMesh_quatB, quatBX, quatBY, quatBZ, quatBW);
-    vec3.set(_collideConvexVsTriangleMesh_scaleB, scaleBX, scaleBY, scaleBZ);
+    readPlacement(
+        _collideConvexVsTriangleMesh_posA,
+        _collideConvexVsTriangleMesh_quatA,
+        _collideConvexVsTriangleMesh_scaleA,
+        placements,
+        0,
+    );
+    readPlacement(
+        _collideConvexVsTriangleMesh_posB,
+        _collideConvexVsTriangleMesh_quatB,
+        _collideConvexVsTriangleMesh_scaleB,
+        placements,
+        PLACEMENT_B,
+    );
 
     // calculate transforms
     // transform B (mesh) into A's (convex) local space for triangle tests
@@ -1375,14 +1384,15 @@ function collideConvexVsTriangleMesh(
         _collideConvexVsTriangleMesh_inverseQuatB,
     );
 
+    const aabbShapeExpand = _collideConvexVsTriangleMesh_aabbShapeExpand;
+    aabbShapeExpand[0] = settings.maxSeparationDistance;
+    aabbShapeExpand[1] = settings.maxSeparationDistance;
+    aabbShapeExpand[2] = settings.maxSeparationDistance;
+
     // compute shape A's bounds in its own local space
     const boundsOf1 = box3.copy(_collideConvexVsTriangleMesh_boundsOf1, shapeA.aabb);
     box3.scale(boundsOf1, boundsOf1, _collideConvexVsTriangleMesh_scaleA);
-    box3.expandByExtents(
-        boundsOf1,
-        boundsOf1,
-        vec3.setScalar(_collideConvexVsTriangleMesh_aabbShapeExpand, settings.maxSeparationDistance),
-    );
+    box3.expandByExtents(boundsOf1, boundsOf1, aabbShapeExpand);
 
     // compute shape A's bounds in shape B's space for BVH culling
     const aabbMatrix = mat4.fromRotationTranslationScale(
@@ -1395,10 +1405,10 @@ function collideConvexVsTriangleMesh(
     box3.expandByExtents(
         _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2,
         _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2,
-        vec3.setScalar(_collideConvexVsTriangleMesh_aabbShapeExpand, settings.maxSeparationDistance),
+        aabbShapeExpand,
     );
     // the bvh is built in the mesh's unscaled local space
-    divideBoxByScale(_collideConvexVsTriangleMesh_boundsOf1InSpaceOf2, scaleBX, scaleBY, scaleBZ);
+    divideBoxByScale(_collideConvexVsTriangleMesh_boundsOf1InSpaceOf2, _collideConvexVsTriangleMesh_scaleB);
 
     // pre-compute transformation matrices
     // A-to-world matrix (rotation + translation only, no scale)
@@ -1442,18 +1452,7 @@ function collideConvexVsTriangleMesh(
         // distance not used for filtering in shape queries
 
         // skip if node bounds don't intersect query
-        if (
-            !bvh.nodeIntersectsBox(
-                buffer,
-                nodeOffset,
-                _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[0],
-                _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[1],
-                _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[2],
-                _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[3],
-                _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[4],
-                _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2[5],
-            )
-        ) {
+        if (!bvh.nodeIntersectsBox3(buffer, nodeOffset, _collideConvexVsTriangleMesh_boundsOf1InSpaceOf2)) {
             continue;
         }
 
@@ -1529,7 +1528,7 @@ function collideConvexVsTriangleMesh(
                 // back-face check
                 // check if triangle normal and first vertex both point in same direction from origin
                 // (shape A is at origin in its local space)
-                const backFacing = vec3.dot(normal, _collideConvexVsTriangleMesh_triangleA_inA) > 0.0;
+                const backFacing = isSameDirection(normal, _collideConvexVsTriangleMesh_triangleA_inA);
                 if (!settings.collideWithBackfaces && backFacing) {
                     continue;
                 }
@@ -1547,7 +1546,11 @@ function collideConvexVsTriangleMesh(
                 const penetrationAxis = vec3.negate(_collideConvexVsTriangleMesh_penetrationAxis, normal);
 
                 // ensure non-zero penetration axis
-                if (vec3.squaredLength(penetrationAxis) < 1e-10) {
+                const penetrationAxisLenSq =
+                    penetrationAxis[0] * penetrationAxis[0] +
+                    penetrationAxis[1] * penetrationAxis[1] +
+                    penetrationAxis[2] * penetrationAxis[2];
+                if (penetrationAxisLenSq < 1e-10) {
                     vec3.set(penetrationAxis, 1, 0, 0);
                 } else {
                     vec3.normalize(penetrationAxis, penetrationAxis);
@@ -1610,11 +1613,14 @@ function collideConvexVsTriangleMesh(
                 }
 
                 // calculate penetration depth (subtract the inflation from the distance)
-                const penetration =
-                    vec3.distance(
-                        _collideConvexVsTriangleMesh_penetrationDepth.pointA,
-                        _collideConvexVsTriangleMesh_penetrationDepth.pointB,
-                    ) - maxSeparationDistance;
+                // the vector math here and below is spelled out: this function is too large to have vec3 calls inlined, and
+                // a number they take or return would be a heap allocation per triangle
+                const pointA = _collideConvexVsTriangleMesh_penetrationDepth.pointA;
+                const pointB = _collideConvexVsTriangleMesh_penetrationDepth.pointB;
+                const dx = pointB[0] - pointA[0];
+                const dy = pointB[1] - pointA[1];
+                const dz = pointB[2] - pointA[2];
+                const penetration = Math.sqrt(dx * dx + dy * dy + dz * dz) - maxSeparationDistance;
 
                 // check if penetration exceeds early-out threshold
                 if (-penetration >= collector.earlyOutFraction) {
@@ -1622,15 +1628,13 @@ function collideConvexVsTriangleMesh(
                 }
 
                 // correct point A by moving it back along penetration axis to account for the max separation distance
-                const penetrationAxisLen = vec3.length(_collideConvexVsTriangleMesh_penetrationDepth.penetrationAxis);
-                if (penetrationAxisLen > 0.0) {
-                    const correction = maxSeparationDistance / penetrationAxisLen;
-                    vec3.scaleAndAdd(
-                        _collideConvexVsTriangleMesh_penetrationDepth.pointA,
-                        _collideConvexVsTriangleMesh_penetrationDepth.pointA,
-                        _collideConvexVsTriangleMesh_penetrationDepth.penetrationAxis,
-                        -correction,
-                    );
+                const hitAxis = _collideConvexVsTriangleMesh_penetrationDepth.penetrationAxis;
+                const hitAxisLen = Math.sqrt(hitAxis[0] * hitAxis[0] + hitAxis[1] * hitAxis[1] + hitAxis[2] * hitAxis[2]);
+                if (hitAxisLen > 0.0) {
+                    const correction = maxSeparationDistance / hitAxisLen;
+                    pointA[0] += hitAxis[0] * -correction;
+                    pointA[1] += hitAxis[1] * -correction;
+                    pointA[2] += hitAxis[2] * -correction;
                 }
 
                 // active edge detection - correct normal if hitting inactive edge
@@ -1707,14 +1711,7 @@ function collideConvexVsTriangleMesh(
                         _collideConvexVsTriangleMesh_temp_faceDirA,
                         _collideConvexVsTriangleMesh_penetrationDepth.penetrationAxis,
                     );
-                    getShapeSupportingFace(
-                        _collideConvexVsTriangleMesh_collideShapeHit.faceA,
-                        shapeA,
-                        subShapeIdA,
-                        faceDirectionA,
-                        _collideConvexVsTriangleMesh_mat4_AtoWorld,
-                        _collideConvexVsTriangleMesh_scaleA,
-                    );
+                    setConvexVsTriangleFaceA(shapeA, faceDirectionA);
 
                     // shape B face: triangle has 3 vertices in shape A's local space, winding swapped when
                     // the scale turns the mesh inside out
@@ -1747,21 +1744,8 @@ function collideConvexVsTriangleMesh(
             const leftOffset = bvh.nodeLeft(nodeOffset);
             const rightOffset = bvh.nodeRight(buffer, nodeOffset);
 
-            // compute squared distances from query center to child node centers
-            bvh.nodeGetCenter(_collideConvexVsTriangleMesh_nodeCenter, buffer, leftOffset);
-            const leftDist = vec3.squaredDistance(
-                _collideConvexVsTriangleMesh_queryCenter,
-                _collideConvexVsTriangleMesh_nodeCenter,
-            );
-
-            bvh.nodeGetCenter(_collideConvexVsTriangleMesh_nodeCenter, buffer, rightOffset);
-            const rightDist = vec3.squaredDistance(
-                _collideConvexVsTriangleMesh_queryCenter,
-                _collideConvexVsTriangleMesh_nodeCenter,
-            );
-
             // sort: push farther child first (so closer child is on top of stack)
-            if (leftDist <= rightDist) {
+            if (bvh.nodeIsCloser(buffer, leftOffset, rightOffset, _collideConvexVsTriangleMesh_queryCenter)) {
                 // left is closer or equal - push right first
                 _collideConvexVsTriangleMesh_stackNodes[stackSize++] = rightOffset;
                 _collideConvexVsTriangleMesh_stackNodes[stackSize++] = leftOffset;
@@ -1773,6 +1757,8 @@ function collideConvexVsTriangleMesh(
         }
     }
 }
+
+const collideConvexVsTriangleMesh: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideConvexVsTriangleMeshPlaced);
 
 const collideTriangleMeshVsConvex = /* @__PURE__ */ reversedCollideShapeVsShape(collideConvexVsTriangleMesh);
 
@@ -1807,36 +1793,26 @@ const _collideSphereVsTriangleMesh_newPenetrationAxis = /* @__PURE__ */ vec3.cre
 const _collideSphereVsTriangleMesh_hit = /* @__PURE__ */ createCollideShapeHit();
 const _collideSphereVsTriangleMesh_subShapeIdBuilder = /* @__PURE__ */ subShape.builder();
 
-function collideSphereVsTriangleMesh(
+function collideSphereVsTriangleMeshPlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    _subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    _quatAX: number,
-    _quatAY: number,
-    _quatAZ: number,
-    _quatAW: number,
-    scaleAX: number,
-    _scaleAY: number,
-    _scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
+    const subShapeIdA = placements[0];
+    // biome-ignore format: pretty
+    const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+    const scaleAX = placements[9];
+    // biome-ignore format: pretty
+    const subShapeIdB = placements[12], subShapeIdBitsB = placements[13];
+    // biome-ignore format: pretty
+    const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+    // biome-ignore format: pretty
+    const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+    // biome-ignore format: pretty
+    const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
+
     const sphereShape = shapeA as SphereShape;
     const meshShape = shapeB as TriangleMeshShape;
 
@@ -2156,6 +2132,8 @@ function collideSphereVsTriangleMesh(
         }
     }
 }
+
+const collideSphereVsTriangleMesh: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideSphereVsTriangleMeshPlaced);
 
 const collideTriangleMeshVsSphere = /* @__PURE__ */ reversedCollideShapeVsShape(collideSphereVsTriangleMesh);
 

@@ -1,12 +1,17 @@
 import { type Vec3, vec3 } from 'math';
+import type { Shape } from '../shapes/shapes';
 import type { Face } from '../utils/face';
 import { pool } from '../utils/pool';
 import {
     type CollideShapeCollector,
     type CollideShapeHit,
+    type CollideShapeSettings,
     copyCollideShapeHit,
+    copyCollideShapeSettings,
     createCollideShapeHit,
+    createDefaultCollideShapeSettings,
 } from './collide-shape-vs-shape';
+import { collidePlaced, type Placements } from './placed-collide';
 
 // cosine of 1 degree (for face contact detection threshold)
 const COS_1_DEGREE = Math.cos((1 * Math.PI) / 180);
@@ -337,4 +342,30 @@ export class InternalEdgeRemovingCollector implements CollideShapeCollector {
         this.chain(hit);
         this.voidFeatures(hit);
     }
+}
+
+const _internalEdgeRemovingCollector = /* @__PURE__ */ new InternalEdgeRemovingCollector();
+const _internalEdgeRemoval_modifiedSettings = /* @__PURE__ */ createDefaultCollideShapeSettings();
+
+/** collideShapeVsShapeWithInternalEdgeRemoval for placed shapes */
+export function collidePlacedWithInternalEdgeRemoval(
+    collector: CollideShapeCollector,
+    settings: CollideShapeSettings,
+    shapeA: Shape,
+    shapeB: Shape,
+    placements: Placements,
+): void {
+    // copy settings and force required flags
+    copyCollideShapeSettings(_internalEdgeRemoval_modifiedSettings, settings);
+    _internalEdgeRemoval_modifiedSettings.collideOnlyWithActiveEdges = false; // must collide with all edges
+    _internalEdgeRemoval_modifiedSettings.collectFaces = true; // must collect faces
+
+    // setup reusable wrapper collector
+    _internalEdgeRemovingCollector.set(collector, settings.internalEdgeRemovalVertexToleranceSq);
+
+    // delegate to standard collision
+    collidePlaced(_internalEdgeRemovingCollector, _internalEdgeRemoval_modifiedSettings, shapeA, shapeB, placements);
+
+    // flush delayed results
+    _internalEdgeRemovingCollector.flush();
 }

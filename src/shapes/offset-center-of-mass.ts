@@ -6,7 +6,9 @@ import type { CastRayCollector, CastRaySettings } from '../collision/cast-ray-vs
 import type { CastShapeCollector, CastShapeSettings } from '../collision/cast-shape-vs-shape';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape';
+import { collidePlaced, type Placements, placedCollideFn } from '../collision/placed-collide';
 import {
+    type CollideShapeVsShapeFn,
     collisionDispatch,
     defineShape,
     type GetLeafShapeResult,
@@ -263,143 +265,39 @@ function collidePointVsOffsetCenterOfMass(
 
 // in crashcat, position represents shape origin (where geometry is), not COM
 // so collision dispatch is a simple passthrough - no transformation needed
-function collideOffsetCenterOfMassVsShape(
+function collideOffsetCenterOfMassVsShapePlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
     const offsetShape = shapeA as OffsetCenterOfMassShape;
 
     // dispatch to inner shape vs shapeB
-    const fn = collisionDispatch.collideFns.get(offsetShape.shape.type)?.get(shapeB.type);
-
-    if (!fn) return;
-
-    fn(
-        collector,
-        settings,
-        offsetShape.shape,
-        subShapeIdA,
-        subShapeIdBitsA,
-        posAX,
-        posAY,
-        posAZ,
-        quatAX,
-        quatAY,
-        quatAZ,
-        quatAW,
-        scaleAX,
-        scaleAY,
-        scaleAZ,
-        shapeB,
-        subShapeIdB,
-        subShapeIdBitsB,
-        posBX,
-        posBY,
-        posBZ,
-        quatBX,
-        quatBY,
-        quatBZ,
-        quatBW,
-        scaleBX,
-        scaleBY,
-        scaleBZ,
-    );
+    collidePlaced(collector, settings, offsetShape.shape, shapeB, placements);
 }
 
-function collideShapeVsOffsetCenterOfMass(
+const collideOffsetCenterOfMassVsShape: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(
+    collideOffsetCenterOfMassVsShapePlaced,
+);
+
+function collideShapeVsOffsetCenterOfMassPlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
     const offsetShape = shapeB as OffsetCenterOfMassShape;
 
     // dispatch to shapeA vs inner shape
-    const fn = collisionDispatch.collideFns.get(shapeA.type)?.get(offsetShape.shape.type);
-
-    if (!fn) return;
-
-    fn(
-        collector,
-        settings,
-        shapeA,
-        subShapeIdA,
-        subShapeIdBitsA,
-        posAX,
-        posAY,
-        posAZ,
-        quatAX,
-        quatAY,
-        quatAZ,
-        quatAW,
-        scaleAX,
-        scaleAY,
-        scaleAZ,
-        offsetShape.shape,
-        subShapeIdB,
-        subShapeIdBitsB,
-        posBX,
-        posBY,
-        posBZ,
-        quatBX,
-        quatBY,
-        quatBZ,
-        quatBW,
-        scaleBX,
-        scaleBY,
-        scaleBZ,
-    );
+    collidePlaced(collector, settings, shapeA, offsetShape.shape, placements);
 }
+
+const collideShapeVsOffsetCenterOfMass: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(
+    collideShapeVsOffsetCenterOfMassPlaced,
+);
 
 /* cast shape vs shape */
 

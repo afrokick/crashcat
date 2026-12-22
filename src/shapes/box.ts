@@ -9,11 +9,13 @@ import type { CollidePointCollector, CollidePointSettings } from '../collision/c
 import { createCollidePointHit } from '../collision/collide-point-vs-shape';
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape';
 import { createCollideShapeHit, reversedCollideShapeVsShape } from '../collision/collide-shape-vs-shape';
+import { type Placements, placedCollideFn } from '../collision/placed-collide';
 import { DEFAULT_CONVEX_RADIUS, setBoxSupport } from '../collision/support';
 import { assert } from '../utils/assert';
 import { transformFaceWithMat4RotationTranslation } from '../utils/face';
 import * as convex from './convex';
 import {
+    type CollideShapeVsShapeFn,
     DEFAULT_SHAPE_DENSITY,
     defineShape,
     getShapeSupportingFace,
@@ -162,36 +164,25 @@ const _collideSphereVsBox_faceDirection: Vec3 = /* @__PURE__ */ vec3.create();
  * nothing round-trips through module scratch. The faces branch keeps its arrays — they feed
  * getShapeSupportingFace, and it only runs when faces were asked for.
  */
-export function collideSphereVsBox(
+function collideSphereVsBoxPlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    _subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    _quatAX: number,
-    _quatAY: number,
-    _quatAZ: number,
-    _quatAW: number,
-    scaleAX: number,
-    _scaleAY: number,
-    _scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    _subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
+    const subShapeIdA = placements[0];
+    // biome-ignore format: pretty
+    const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+    const scaleAX = placements[9];
+    const subShapeIdB = placements[12];
+    // biome-ignore format: pretty
+    const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+    // biome-ignore format: pretty
+    const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+    // biome-ignore format: pretty
+    const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
+
     const sphereShape = shapeA as SphereShape;
     const boxShape = shapeB as BoxShape;
 
@@ -344,8 +335,12 @@ export function collideSphereVsBox(
         //
         // This branch keeps its scratch arrays — they feed getShapeSupportingFace, which takes a
         // Mat4 and Vec3s. It only runs when faces were asked for, not on the collide hot path.
-        vec3.set(_collideSphereVsBox_faceDirection, -normalX, -normalY, -normalZ);
-        vec3.set(_collideSphereVsBox_boxScale, scaleBX, scaleBY, scaleBZ);
+        _collideSphereVsBox_faceDirection[0] = -normalX;
+        _collideSphereVsBox_faceDirection[1] = -normalY;
+        _collideSphereVsBox_faceDirection[2] = -normalZ;
+        _collideSphereVsBox_boxScale[0] = scaleBX;
+        _collideSphereVsBox_boxScale[1] = scaleBY;
+        _collideSphereVsBox_boxScale[2] = scaleBZ;
         const boxToWorld = _collideSphereVsBox_boxToWorld;
         boxToWorld[0] = m0;
         boxToWorld[1] = m1;
@@ -381,6 +376,9 @@ export function collideSphereVsBox(
 
     collector.addHit(hit);
 }
+
+/** analytical sphere vs box collision, a is the sphere and b the box: see collideSphereVsBoxPlaced */
+export const collideSphereVsBox: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideSphereVsBoxPlaced);
 
 function computeMassProperties(out: MassProperties, shape: BoxShape): void {
     const fullExtents = vec3.scale(_computeBoxMassProperties_fullExtents, shape.halfExtents, 2);

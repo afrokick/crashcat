@@ -21,11 +21,13 @@ import {
     createCollideShapeHit,
     reversedCollideShapeVsShape,
 } from '../collision/collide-shape-vs-shape';
+import { PLACEMENT_B, type Placements, placedCollideFn, readPlacement } from '../collision/placed-collide';
 import { createSupport, SupportFunctionMode } from '../collision/support';
 import { assert } from '../utils/assert';
 import type { Face } from '../utils/face';
 import { isScaleInsideOut, transformFaceWithMat4Scale } from '../utils/face';
 import {
+    type CollideShapeVsShapeFn,
     type ConvexShape,
     defineShape,
     getShapeSupportingFace,
@@ -491,52 +493,27 @@ const _collideConvexVsPlane_posA = /* @__PURE__ */ vec3.create();
 const _collideConvexVsPlane_quatB = /* @__PURE__ */ quat.create();
 const _collideConvexVsPlane_posB = /* @__PURE__ */ vec3.create();
 const _collideConvexVsPlane_combinedTransform = /* @__PURE__ */ mat4.create();
-const _collideConvexVsPlane_scaleVec = /* @__PURE__ */ vec3.create();
 const _collideConvexVsPlane_offsetByRadius = /* @__PURE__ */ vec3.create();
 const _collideConvexVsPlane_offsetByDistance = /* @__PURE__ */ vec3.create();
 const _collideConvexVsPlane_point1World = /* @__PURE__ */ vec3.create();
 const _collideConvexVsPlane_point2World = /* @__PURE__ */ vec3.create();
 const _collideConvexVsPlane_penetrationAxisWorld = /* @__PURE__ */ vec3.create();
 
-function collideConvexVsPlane(
+function collideConvexVsPlanePlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    _subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    _subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
+    const subShapeIdA = placements[0];
+    const subShapeIdB = placements[12];
+
     const convexShape = shapeA as ConvexShape;
     const planeShape = shapeB as PlaneShape;
 
-    vec3.set(_collideConvexVsPlane_posA, posAX, posAY, posAZ);
-    quat.set(_collideConvexVsPlane_quatA, quatAX, quatAY, quatAZ, quatAW);
-    vec3.set(_collideConvexVsPlane_scaleA, scaleAX, scaleAY, scaleAZ);
-    vec3.set(_collideConvexVsPlane_posB, posBX, posBY, posBZ);
-    quat.set(_collideConvexVsPlane_quatB, quatBX, quatBY, quatBZ, quatBW);
-    vec3.set(_collideConvexVsPlane_scaleB, scaleBX, scaleBY, scaleBZ);
+    readPlacement(_collideConvexVsPlane_posA, _collideConvexVsPlane_quatA, _collideConvexVsPlane_scaleA, placements, 0);
+    readPlacement(_collideConvexVsPlane_posB, _collideConvexVsPlane_quatB, _collideConvexVsPlane_scaleB, placements, PLACEMENT_B);
 
     // scale plane B
     scalePlane(_collideConvexVsPlane_scaledPlane, planeShape.plane, _collideConvexVsPlane_scaleB);
@@ -610,14 +587,13 @@ function collideConvexVsPlane(
         // gather supporting faces if requested
         if (settings.collectFaces) {
             // get supporting face of convex shape in world space
-            vec3.set(_collideConvexVsPlane_scaleVec, scaleAX, scaleAY, scaleAZ);
             getShapeSupportingFace(
                 _collideConvexVsPlane_hit.faceA,
                 shapeA,
                 subShapeIdA,
                 normal, // direction in local space
                 _collideConvexVsPlane_convexToWorld,
-                _collideConvexVsPlane_scaleVec,
+                _collideConvexVsPlane_scaleA,
             );
 
             // get adaptive supporting face for plane
@@ -637,6 +613,8 @@ function collideConvexVsPlane(
         collector.addMiss();
     }
 }
+
+const collideConvexVsPlane: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideConvexVsPlanePlaced);
 
 const _getAdaptivePlaneSupportingFace_worldPlane = /* @__PURE__ */ plane3.create();
 const _getAdaptivePlaneSupportingFace_center = /* @__PURE__ */ vec3.create();

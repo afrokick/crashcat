@@ -6,7 +6,9 @@ import type { CastRayCollector, CastRaySettings } from '../collision/cast-ray-vs
 import type { CastShapeCollector, CastShapeSettings } from '../collision/cast-shape-vs-shape';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape';
+import { collidePlaced, type Placements, placedCollideFn } from '../collision/placed-collide';
 import {
+    type CollideShapeVsShapeFn,
     collisionDispatch,
     defineShape,
     type GetLeafShapeResult,
@@ -404,48 +406,34 @@ const _collideTransformedVsShape_transformedTranslation = /* @__PURE__ */ vec3.c
 const _collideTransformedVsShape_worldPos = /* @__PURE__ */ vec3.create();
 const _collideTransformedVsShape_worldRot = /* @__PURE__ */ quat.create();
 
-function collideTransformedVsShape(
+function collideTransformedVsShapePlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
+    // biome-ignore format: pretty
+    const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+    // biome-ignore format: pretty
+    const quatAX = placements[5], quatAY = placements[6], quatAZ = placements[7], quatAW = placements[8];
+    // biome-ignore format: pretty
+    const scaleAX = placements[9], scaleAY = placements[10], scaleAZ = placements[11];
+
     const transformed = shapeA as TransformedShape;
 
-    vec3.set(_collideTransformedVsShape_posA, posAX, posAY, posAZ);
-    quat.set(_collideTransformedVsShape_quatA, quatAX, quatAY, quatAZ, quatAW);
+    _collideTransformedVsShape_posA[0] = posAX;
+    _collideTransformedVsShape_posA[1] = posAY;
+    _collideTransformedVsShape_posA[2] = posAZ;
+    _collideTransformedVsShape_quatA[0] = quatAX;
+    _collideTransformedVsShape_quatA[1] = quatAY;
+    _collideTransformedVsShape_quatA[2] = quatAZ;
+    _collideTransformedVsShape_quatA[3] = quatAW;
 
     // accumulate transform
-    vec3.set(
-        _collideTransformedVsShape_transformedTranslation,
-        transformed.position[0] * scaleAX,
-        transformed.position[1] * scaleAY,
-        transformed.position[2] * scaleAZ,
-    );
+    _collideTransformedVsShape_transformedTranslation[0] = transformed.position[0] * scaleAX;
+    _collideTransformedVsShape_transformedTranslation[1] = transformed.position[1] * scaleAY;
+    _collideTransformedVsShape_transformedTranslation[2] = transformed.position[2] * scaleAZ;
     vec3.transformQuat(
         _collideTransformedVsShape_transformedTranslation,
         _collideTransformedVsShape_transformedTranslation,
@@ -459,41 +447,20 @@ function collideTransformedVsShape(
     quat.multiply(_collideTransformedVsShape_worldRot, _collideTransformedVsShape_quatA, transformed.quaternion);
     const innerScale = transformScale(_innerScale, transformed.quaternion, scaleAX, scaleAY, scaleAZ);
 
-    const fn = collisionDispatch.collideFns.get(transformed.shape.type)?.get(shapeB.type);
-
-    if (!fn) return;
-
-    fn(
-        collector,
-        settings,
-        transformed.shape,
-        subShapeIdA,
-        subShapeIdBitsA,
-        _collideTransformedVsShape_worldPos[0],
-        _collideTransformedVsShape_worldPos[1],
-        _collideTransformedVsShape_worldPos[2],
-        _collideTransformedVsShape_worldRot[0],
-        _collideTransformedVsShape_worldRot[1],
-        _collideTransformedVsShape_worldRot[2],
-        _collideTransformedVsShape_worldRot[3],
-        innerScale[0],
-        innerScale[1],
-        innerScale[2],
-        shapeB,
-        subShapeIdB,
-        subShapeIdBitsB,
-        posBX,
-        posBY,
-        posBZ,
-        quatBX,
-        quatBY,
-        quatBZ,
-        quatBW,
-        scaleBX,
-        scaleBY,
-        scaleBZ,
-    );
+    placements[2] = _collideTransformedVsShape_worldPos[0];
+    placements[3] = _collideTransformedVsShape_worldPos[1];
+    placements[4] = _collideTransformedVsShape_worldPos[2];
+    placements[5] = _collideTransformedVsShape_worldRot[0];
+    placements[6] = _collideTransformedVsShape_worldRot[1];
+    placements[7] = _collideTransformedVsShape_worldRot[2];
+    placements[8] = _collideTransformedVsShape_worldRot[3];
+    placements[9] = innerScale[0];
+    placements[10] = innerScale[1];
+    placements[11] = innerScale[2];
+    collidePlaced(collector, settings, transformed.shape, shapeB, placements);
 }
+
+const collideTransformedVsShape: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideTransformedVsShapePlaced);
 
 const _collideShapeVsTransformed_posB = /* @__PURE__ */ vec3.create();
 const _collideShapeVsTransformed_quatB = /* @__PURE__ */ quat.create();
@@ -501,48 +468,34 @@ const _collideShapeVsTransformed_transformedTranslation = /* @__PURE__ */ vec3.c
 const _collideShapeVsTransformed_worldPos = /* @__PURE__ */ vec3.create();
 const _collideShapeVsTransformed_worldRot = /* @__PURE__ */ quat.create();
 
-function collideShapeVsTransformed(
+function collideShapeVsTransformedPlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    placements: Placements,
 ): void {
+    // biome-ignore format: pretty
+    const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+    // biome-ignore format: pretty
+    const quatBX = placements[17], quatBY = placements[18], quatBZ = placements[19], quatBW = placements[20];
+    // biome-ignore format: pretty
+    const scaleBX = placements[21], scaleBY = placements[22], scaleBZ = placements[23];
+
     const transformed = shapeB as TransformedShape;
 
-    vec3.set(_collideShapeVsTransformed_posB, posBX, posBY, posBZ);
-    quat.set(_collideShapeVsTransformed_quatB, quatBX, quatBY, quatBZ, quatBW);
+    _collideShapeVsTransformed_posB[0] = posBX;
+    _collideShapeVsTransformed_posB[1] = posBY;
+    _collideShapeVsTransformed_posB[2] = posBZ;
+    _collideShapeVsTransformed_quatB[0] = quatBX;
+    _collideShapeVsTransformed_quatB[1] = quatBY;
+    _collideShapeVsTransformed_quatB[2] = quatBZ;
+    _collideShapeVsTransformed_quatB[3] = quatBW;
 
     // accumulate transform
-    vec3.set(
-        _collideShapeVsTransformed_transformedTranslation,
-        transformed.position[0] * scaleBX,
-        transformed.position[1] * scaleBY,
-        transformed.position[2] * scaleBZ,
-    );
+    _collideShapeVsTransformed_transformedTranslation[0] = transformed.position[0] * scaleBX;
+    _collideShapeVsTransformed_transformedTranslation[1] = transformed.position[1] * scaleBY;
+    _collideShapeVsTransformed_transformedTranslation[2] = transformed.position[2] * scaleBZ;
     vec3.transformQuat(
         _collideShapeVsTransformed_transformedTranslation,
         _collideShapeVsTransformed_transformedTranslation,
@@ -556,41 +509,20 @@ function collideShapeVsTransformed(
     quat.multiply(_collideShapeVsTransformed_worldRot, _collideShapeVsTransformed_quatB, transformed.quaternion);
     const innerScale = transformScale(_innerScale, transformed.quaternion, scaleBX, scaleBY, scaleBZ);
 
-    const fn = collisionDispatch.collideFns.get(shapeA.type)?.get(transformed.shape.type);
-
-    if (!fn) return;
-
-    fn(
-        collector,
-        settings,
-        shapeA,
-        subShapeIdA,
-        subShapeIdBitsA,
-        posAX,
-        posAY,
-        posAZ,
-        quatAX,
-        quatAY,
-        quatAZ,
-        quatAW,
-        scaleAX,
-        scaleAY,
-        scaleAZ,
-        transformed.shape,
-        subShapeIdB,
-        subShapeIdBitsB,
-        _collideShapeVsTransformed_worldPos[0],
-        _collideShapeVsTransformed_worldPos[1],
-        _collideShapeVsTransformed_worldPos[2],
-        _collideShapeVsTransformed_worldRot[0],
-        _collideShapeVsTransformed_worldRot[1],
-        _collideShapeVsTransformed_worldRot[2],
-        _collideShapeVsTransformed_worldRot[3],
-        innerScale[0],
-        innerScale[1],
-        innerScale[2],
-    );
+    placements[14] = _collideShapeVsTransformed_worldPos[0];
+    placements[15] = _collideShapeVsTransformed_worldPos[1];
+    placements[16] = _collideShapeVsTransformed_worldPos[2];
+    placements[17] = _collideShapeVsTransformed_worldRot[0];
+    placements[18] = _collideShapeVsTransformed_worldRot[1];
+    placements[19] = _collideShapeVsTransformed_worldRot[2];
+    placements[20] = _collideShapeVsTransformed_worldRot[3];
+    placements[21] = innerScale[0];
+    placements[22] = innerScale[1];
+    placements[23] = innerScale[2];
+    collidePlaced(collector, settings, shapeA, transformed.shape, placements);
 }
+
+const collideShapeVsTransformed: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideShapeVsTransformedPlaced);
 
 /* cast shape */
 

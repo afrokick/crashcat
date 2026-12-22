@@ -11,10 +11,12 @@ import {
     type CollideShapeSettings,
     createCollideShapeHit,
 } from '../collision/collide-shape-vs-shape';
+import { type Placements, placedCollideFn } from '../collision/placed-collide';
 import { setSphereSupport } from '../collision/support';
 import * as convex from './convex';
 import type { Shape } from './shapes';
 import {
+    type CollideShapeVsShapeFn,
     DEFAULT_SHAPE_DENSITY,
     defineShape,
     ShapeType,
@@ -217,36 +219,22 @@ function collidePointVsSphere(
 
 const _collideSphereVsSphere_hit = /* @__PURE__ */ createCollideShapeHit();
 
-export function collideSphereVsSphere(
+function collideSphereVsSpherePlaced(
     collector: CollideShapeCollector,
     settings: CollideShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    _subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    _quatAX: number,
-    _quatAY: number,
-    _quatAZ: number,
-    _quatAW: number,
-    scaleAX: number,
-    _scaleAY: number,
-    _scaleAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    _subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    _quatBX: number,
-    _quatBY: number,
-    _quatBZ: number,
-    _quatBW: number,
-    scaleBX: number,
-    _scaleBY: number,
-    _scaleBZ: number,
+    placements: Placements,
 ): void {
+    const subShapeIdA = placements[0];
+    // biome-ignore format: pretty
+    const posAX = placements[2], posAY = placements[3], posAZ = placements[4];
+    const scaleAX = placements[9];
+    const subShapeIdB = placements[12];
+    // biome-ignore format: pretty
+    const posBX = placements[14], posBY = placements[15], posBZ = placements[16];
+    const scaleBX = placements[21];
+
     // optimized case for sphere vs sphere
     // simpler than GJK - just check distance between centers
 
@@ -320,3 +308,5 @@ export function collideSphereVsSphere(
 
     collector.addHit(hit);
 }
+
+export const collideSphereVsSphere: CollideShapeVsShapeFn = /* @__PURE__ */ placedCollideFn(collideSphereVsSpherePlaced);
