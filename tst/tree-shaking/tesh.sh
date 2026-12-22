@@ -46,7 +46,13 @@ require "setSphereSupport"
 
 # with the build flags off, a step with a box and a mesh must leave shape casts and the sphere handlers behind
 npx rolldown -c flags.config.mjs
-for name in findCCDContacts resetCCDBody gjkCastShape castConvexVsConvexLocal castConvexVsTriangleMesh \
+for name in updateWorld collideConvexVsConvexPlaced; do
+    if ! grep -q "function $name(" dist/flags.js; then
+        echo "FAIL: '$name' is missing from the bundle — the entry steps a world with a box and needs it"
+        fail=1
+    fi
+done
+for name in findCCDContacts onCCDContactAdded gjkCastShape castConvexVsConvex reversedCastShapeVsShape \
     castSphereVsTriangleMesh collideSphereVsTriangleMeshPlaced; do
     if ! grep -q "function $name(" ../../dist/*.js; then
         echo "FAIL: '$name' is not in the build at all — the check is stale"

@@ -9,7 +9,7 @@ import * as rigidBodyStep from './body/rigid-body-step';
 import { EMPTY_SUB_SHAPE_ID } from './body/sub-shape';
 import type { BodyVisitor } from './broadphase/body-visitor';
 import * as broadphase from './broadphase/broadphase';
-import { SHAPE_CASTS } from './build-flags';
+import { SHAPE_CASTS, warnWithoutCasts } from './build-flags';
 import * as ccd from './ccd';
 import { rayHitsBox3 } from './collision/cast-utils';
 import { collidePlacedWithInternalEdgeRemoval } from './collision/internal-edge-removing-collector';
@@ -1108,6 +1108,10 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
         // ccd only for dynamic bodies with LinearCast motion quality (not sensors)
         // kinematic bodies cannot be stopped by collisions (infinite mass), so ccd is meaningless for them
         const useCCD = mp.motionQuality === MotionQuality.LINEAR_CAST && body.motionType === MotionType.DYNAMIC && !body.sensor;
+
+        if (!SHAPE_CASTS && useCCD) {
+            warnWithoutCasts('a body with MotionQuality.LINEAR_CAST moves as a DISCRETE one and can pass through thin walls');
+        }
 
         if (SHAPE_CASTS && useCCD) {
             const innerRadius = getShapeInnerRadius(body.shape);

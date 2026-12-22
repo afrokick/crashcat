@@ -113,6 +113,7 @@ export type { PlaneShape, PlaneShapeSettings } from './shapes/plane';
 export * as plane from './shapes/plane';
 export type { ScaledShape, ScaledShapeSettings } from './shapes/scaled';
 export * as scaled from './shapes/scaled';
+export { setCastShapeFn } from './shapes/set-cast-shape-fn';
 export * from './shapes/shapes';
 export type { SphereShape, SphereShapeSettings } from './shapes/sphere';
 export * as sphere from './shapes/sphere';

@@ -3,6 +3,7 @@ import { box3 } from 'math/shapes';
 import type { RigidBody } from './body/rigid-body';
 import { EMPTY_SUB_SHAPE_ID } from './body/sub-shape';
 import * as broadphase from './broadphase/broadphase';
+import { SHAPE_CASTS, warnWithoutCasts } from './build-flags';
 import { FLT_MIN } from './collision/cast-utils';
 import type { CastRayCollector, CastRaySettings, CollidePointCollector, CollidePointSettings } from './collision/narrowphase';
 import {
@@ -182,6 +183,13 @@ export function castShape(
     displacement: Vec3,
     filter: Filter,
 ): void {
+    if (!SHAPE_CASTS) {
+        warnWithoutCasts(
+            'castShape finds nothing. The character controller needs it for stairs, for sticking to the floor and at speed',
+        );
+        return;
+    }
+
     const aabb = box3.copy(_castShape_aabb, shape.aabb);
     const mat = mat4.fromRotationTranslationScale(_castShape_mat4, quaternion, position, scale);
     box3.transformMat4(aabb, aabb, mat);

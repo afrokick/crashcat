@@ -615,8 +615,8 @@ Two parts come along with other shapes or with `updateWorld`, so selective regis
 
 | flag | what it removes | what changes |
 | --- | --- | --- |
-| `__CRASHCAT_SHAPE_CASTS__` | shape casts of every shape, and the continuous collision detection built on them | `castShape` and the character controller find nothing, bodies with `MotionQuality.LINEAR_CAST` move as `DISCRETE` ones |
-| `__CRASHCAT_SPHERE_HANDLERS__` | the specialised handlers for a sphere against a box or a triangle mesh | spheres still collide with both, through the slower path of all convex shapes |
+| `__CRASHCAT_SHAPE_CASTS__` | shape casts of every shape, and the continuous collision detection built on them | `castShape` finds nothing and handlers given to `setCastShapeFn` are not called. Bodies with `MotionQuality.LINEAR_CAST` move as `DISCRETE` ones. The character controller still stands, walks and stops at walls, but climbs no stairs, does not stick to the floor and passes through things at speed |
+| `__CRASHCAT_SPHERE_HANDLERS__` | the specialised handlers for a sphere against a box or a triangle mesh | nothing but speed: spheres still collide with both, on the slower path of all convex shapes |
 
 ```ts
 // vite.config.ts
@@ -628,7 +628,9 @@ export default defineConfig({
 });
 ```
 
-The code is removed by bundlers that follow constants between statements, such as rolldown, rollup and vite in a minified build. Leave the flags out to keep everything.
+In a build without shape casts, whatever needs one says so with a `console.warn`, once.
+
+The code is removed by bundlers that follow constants between statements, such as rolldown, rollup and vite in a minified build. In esbuild and Bun's bundler (`bun build`) the flags have the same effect on behaviour, but the code stays. Leave the flags out to keep everything.
 
 ## Common Mistakes
 

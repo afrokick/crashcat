@@ -6,6 +6,8 @@ const flags = globalThis as { __CRASHCAT_SHAPE_CASTS__?: boolean; __CRASHCAT_SPH
 /** the library as an app gets it whose bundler replaced the flags, everything registered */
 async function load(set: typeof flags): Promise<typeof Crashcat> {
     vi.resetModules();
+    delete flags.__CRASHCAT_SHAPE_CASTS__;
+    delete flags.__CRASHCAT_SPHERE_HANDLERS__;
     Object.assign(flags, set);
     const crashcat = await import('../src');
     crashcat.registerAll();
@@ -24,8 +26,8 @@ function createWorld(crashcat: typeof Crashcat) {
     return { world: crashcat.createWorld(settings), layer };
 }
 
-// each test loads the library twice, which takes a while on a busy machine
-describe('build flags', { timeout: 60_000 }, () => {
+// each test loads the library twice: under a second alone, about ten on a machine with a hundred processes waiting
+describe('build flags', { timeout: 30_000 }, () => {
     /** the x a fast body reaches in a step towards a thin wall at 0.5 */
     async function flyAtWall(set: typeof flags) {
         const crashcat = await load(set);
@@ -58,6 +60,83 @@ describe('build flags', { timeout: 60_000 }, () => {
         const off = await flyAtWall({ __CRASHCAT_SHAPE_CASTS__: false });
         expect(off.casts).toBe(0);
         expect(off.x).toBeCloseTo(1, 5);
+    });
+
+    /** what the library says on the console while an app does everything that needs a shape cast, two times over */
+    async function warningsOf(set: typeof flags) {
+        const crashcat = await load(set);
+        const { box, capsule, kcc, MotionQuality, MotionType, rigidBody, ShapeType, sphere } = crashcat;
+        const { world, layer } = createWorld(crashcat);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const said = () => warn.mock.calls.splice(0).map(([message]) => String(message));
+        const step = () => crashcat.updateWorld(world, undefined, 1 / 60);
+        const dynamic = { objectLayer: layer, motionType: MotionType.DYNAMIC } as const;
+        const ball = sphere.create({ radius: 0.5 });
+
+        // a discrete body, and one that asks for casts but would not get any with them on either: it does not move
+        rigidBody.create(world, { ...dynamic, shape: ball, position: [0, 20, 0] });
+        const floor = rigidBody.create(world, {
+            shape: box.create({ halfExtents: [5, 1, 5] }),
+            objectLayer: layer,
+            motionType: MotionType.STATIC,
+            motionQuality: MotionQuality.LINEAR_CAST,
+        });
+        step();
+        const unused = said();
+
+        const body = rigidBody.create(world, { ...dynamic, shape: ball, position: [10, 20, 0] });
+        body.motionProperties.motionQuality = MotionQuality.LINEAR_CAST;
+        for (let i = 0; i < 2; i++) step();
+        const linearCast = said();
+
+        const collector = crashcat.createClosestCastShapeCollector();
+        const settings = crashcat.createDefaultCastShapeSettings();
+        const filter = crashcat.filter.forWorld(world);
+        const down = [0, -5, 0] as [number, number, number];
+        for (let i = 0; i < 2; i++)
+            crashcat.castShape(world, collector, settings, ball, [0, 4, 0], [0, 0, 0, 1], [1, 1, 1], down, filter);
+        const castShape = said();
+
+        const id = crashcat.EMPTY_SUB_SHAPE_ID;
+        // biome-ignore format: one shape per line
+        for (let i = 0; i < 2; i++)
+            crashcat.castShapeVsShape(collector, settings,
+                ball, id, 0, 0, 4, 0, 0, 0, 0, 1, 1, 1, 1, 0, -5, 0,
+                floor.shape, id, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1);
+        const castShapeVsShape = said();
+
+        const ownHandler = vi.fn();
+        for (let i = 0; i < 2; i++) crashcat.setCastShapeFn(ShapeType.SPHERE, ShapeType.BOX, ownHandler);
+        const setCastShapeFn = said();
+        crashcat.castShape(world, collector, settings, ball, [0, 4, 0], [0, 0, 0, 1], [1, 1, 1], down, filter);
+
+        const character = kcc.create(
+            { shape: capsule.create({ halfHeightOfCylinder: 0.5, radius: 0.3 }) },
+            [2, 2, 0],
+            [0, 0, 0, 1],
+        );
+        character.linearVelocity[0] = 1;
+        kcc.update(world, character, 1 / 60, [0, -10, 0], kcc.createDefaultUpdateSettings(), undefined, filter);
+        const again = said();
+
+        warn.mockRestore();
+        return { unused, linearCast, castShape, castShapeVsShape, setCastShapeFn, again, ownCalls: ownHandler.mock.calls.length };
+    }
+
+    test('without shape casts whatever needs one says so once, and nothing else does', async () => {
+        const off = await warningsOf({ __CRASHCAT_SHAPE_CASTS__: false });
+        // registering the shapes of the library, a step, and bodies that never cast
+        expect(off.unused).toEqual([]);
+        expect(off.linearCast).toEqual([expect.stringContaining('LINEAR_CAST')]);
+        expect(off.castShape).toEqual([expect.stringContaining('castShape finds nothing')]);
+        expect(off.castShapeVsShape).toEqual([expect.stringContaining('castShapeVsShape finds nothing')]);
+        expect(off.setCastShapeFn).toEqual([expect.stringContaining('setCastShapeFn')]);
+        expect(off.again).toEqual([]);
+        expect(off.ownCalls).toBe(0);
+
+        const { ownCalls, ...on } = await warningsOf({});
+        expect(Object.values(on).flat()).toEqual([]);
+        expect(ownCalls).toBeGreaterThan(0);
     });
 
     /** the heights at which spheres come to rest on a box and on a triangle mesh */
