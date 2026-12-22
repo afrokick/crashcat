@@ -15,7 +15,7 @@ import {
     nodeRight,
 } from './bvh';
 import type { TriangleMeshData } from './triangle-mesh-data';
-import { OFFSET_INDEX_A, OFFSET_INDEX_B, OFFSET_INDEX_C, swapTriangles } from './triangle-mesh-data';
+import { createDoubles, precomputeTriangleAABBs, swapTriangles } from './triangle-mesh-data';
 
 /** cost of traversing a BVH node */
 const TRAVERSAL_COST = 1;
@@ -79,7 +79,7 @@ export function nodeTriCount(buffer: number[], offset: number): number {
 }
 
 /**
- * stride for precomputed triangle build data.
+ * stride of the build data, which is the mesh's triangle aabbs.
  * layout per triangle: [minX, minY, minZ, maxX, maxY, maxZ], the triangle's exact aabb, so node
  * bounds built as unions of these contain their triangles exactly.
  */
@@ -107,8 +107,6 @@ const BUILD_DATA_MAX_Z = 5;
 function buildDataCenter(buildData: number[], offset: number, axis: number): number {
     return (buildData[offset + BUILD_DATA_MIN_X + axis] + buildData[offset + BUILD_DATA_MAX_X + axis]) * 0.5;
 }
-
-const _buildDataPool: number[] = [];
 
 type PreallocatedSahBin = {
     /** AABB bounds of triangles in this bin */
@@ -144,78 +142,6 @@ function resetSahBin(bin: PreallocatedSahBin): void {
 const _leftBounds = /* @__PURE__ */ box3.create();
 
 /**
- * Ensure the build data pool is large enough for the given triangle count.
- * Grows the pool if necessary, never shrinks.
- */
-function ensureBuildDataPoolSize(out: number[], triangleCount: number): void {
-    const requiredSize = triangleCount * BUILD_DATA_STRIDE;
-    if (out.length < requiredSize) {
-        const oldLength = out.length;
-        out.length = requiredSize;
-        out.fill(0, oldLength);
-    }
-}
-
-function precomputeTriangleBuildData(out: number[], data: TriangleMeshData): void {
-    const count = data.triangleCount;
-    ensureBuildDataPoolSize(out, count);
-
-    const positions = data.positions;
-    const buffer = data.triangleBuffer;
-    const TRIANGLE_STRIDE = 8; // from triangle-mesh-data.ts
-
-    for (let triIdx = 0; triIdx < count; triIdx++) {
-        const bufferOffset = triIdx * TRIANGLE_STRIDE;
-        const buildOffset = triIdx * BUILD_DATA_STRIDE;
-
-        // get vertex indices
-        const ia = buffer[bufferOffset + OFFSET_INDEX_A];
-        const ib = buffer[bufferOffset + OFFSET_INDEX_B];
-        const ic = buffer[bufferOffset + OFFSET_INDEX_C];
-
-        // get vertex positions
-        const ax = positions[ia * 3 + 0];
-        const ay = positions[ia * 3 + 1];
-        const az = positions[ia * 3 + 2];
-        const bx = positions[ib * 3 + 0];
-        const by = positions[ib * 3 + 1];
-        const bz = positions[ib * 3 + 2];
-        const cx = positions[ic * 3 + 0];
-        const cy = positions[ic * 3 + 1];
-        const cz = positions[ic * 3 + 2];
-
-        // compute min bounds
-        let minX = ax;
-        let minY = ay;
-        let minZ = az;
-        if (bx < minX) minX = bx;
-        if (by < minY) minY = by;
-        if (bz < minZ) minZ = bz;
-        if (cx < minX) minX = cx;
-        if (cy < minY) minY = cy;
-        if (cz < minZ) minZ = cz;
-
-        // compute max bounds
-        let maxX = ax;
-        let maxY = ay;
-        let maxZ = az;
-        if (bx > maxX) maxX = bx;
-        if (by > maxY) maxY = by;
-        if (bz > maxZ) maxZ = bz;
-        if (cx > maxX) maxX = cx;
-        if (cy > maxY) maxY = cy;
-        if (cz > maxZ) maxZ = cz;
-
-        out[buildOffset + BUILD_DATA_MIN_X] = minX;
-        out[buildOffset + BUILD_DATA_MIN_Y] = minY;
-        out[buildOffset + BUILD_DATA_MIN_Z] = minZ;
-        out[buildOffset + BUILD_DATA_MAX_X] = maxX;
-        out[buildOffset + BUILD_DATA_MAX_Y] = maxY;
-        out[buildOffset + BUILD_DATA_MAX_Z] = maxZ;
-    }
-}
-
-/**
  * Swap precomputed build data entries when swapping triangles.
  * Must be called alongside swapTriangles to keep buildData in sync.
  */
@@ -233,188 +159,130 @@ function swapTriangleBuildData(buildData: number[], indexA: number, indexB: numb
     }
 }
 
-/** Internal node type used only during BVH construction */
-type TempBvhNode = {
-    bounds: Box3;
-    left: TempBvhNode | null; // null = leaf
-    right: TempBvhNode | null; // null = leaf
-    splitAxis: number; // 0/1/2 for internal nodes
-    triangleStartIndex: number; // leaf only
-    triangleCount: number; // leaf only
-};
+/** the nodes of the tree being built. their number is only known at the end, so they are collected here and copied out */
+const _nodes: number[] = [0.5];
 
+/** builds the bvh of a mesh. reorders the mesh's triangles and gives the mesh a new list of their aabbs in that order */
 export function build(data: TriangleMeshData, settings: BvhBuildSettings): TriangleMeshBVH {
     if (data.triangleCount === 0) {
         return { buffer: [] };
     }
 
-    // precompute triangle bounds (exact min and max)
-    precomputeTriangleBuildData(_buildDataPool, data);
+    data.triangleAABBs = createDoubles(data.triangleCount * BUILD_DATA_STRIDE);
+    precomputeTriangleAABBs(data);
 
-    // Build tree structure with temp nodes
-    const root = buildRecursive(data, _buildDataPool, 0, data.triangleCount, settings);
+    const end = buildNode(data, 0, 0, data.triangleCount, settings);
 
-    // Count nodes and allocate buffer
-    const nodeCount = countNodes(root);
-    const buffer: number[] = new Array(nodeCount * NODE_STRIDE);
-
-    // Populate flat buffer in pre-order
-    populateBuffer(buffer, root, 0);
-
-    return { buffer };
+    return { buffer: _nodes.slice(0, end) };
 }
 
-/** Count total nodes in temp tree */
-function countNodes(node: TempBvhNode): number {
-    if (node.left === null) {
-        return 1; // leaf
-    }
-    return 1 + countNodes(node.left) + countNodes(node.right!);
-}
-
-/** Write nodes to buffer in pre-order. Returns next available offset. */
-function populateBuffer(buffer: number[], node: TempBvhNode, offset: number): number {
-    // Write bounds
-    buffer[offset + NODE_MIN_X] = node.bounds[0];
-    buffer[offset + NODE_MIN_Y] = node.bounds[1];
-    buffer[offset + NODE_MIN_Z] = node.bounds[2];
-    buffer[offset + NODE_MAX_X] = node.bounds[3];
-    buffer[offset + NODE_MAX_Y] = node.bounds[4];
-    buffer[offset + NODE_MAX_Z] = node.bounds[5];
-
-    if (node.left === null) {
-        // Leaf node
-        buffer[offset + NODE_RIGHT_OR_START] = node.triangleStartIndex;
-        buffer[offset + NODE_AXIS_OR_COUNT] = -(node.triangleCount + 1); // negative encodes leaf + count
-        return offset + NODE_STRIDE;
-    } else {
-        // Internal node - left child immediately follows parent
-        const leftEnd = populateBuffer(buffer, node.left, offset + NODE_STRIDE);
-
-        // Right child follows entire left subtree
-        buffer[offset + NODE_RIGHT_OR_START] = leftEnd; // right child offset
-        buffer[offset + NODE_AXIS_OR_COUNT] = node.splitAxis;
-
-        return populateBuffer(buffer, node.right!, leftEnd);
-    }
-}
+const _nodeBounds = /* @__PURE__ */ box3.create();
 
 /**
- * Internal recursive function for BVH construction.
- * Creates temp nodes, returns root of subtree.
+ * Writes the node of a range of triangles at `nodeOffset` of _nodes, followed by its left subtree and then its right one.
+ * Returns the offset after them.
  */
-function buildRecursive(
+function buildNode(
     data: TriangleMeshData,
-    buildData: number[],
+    nodeOffset: number,
     startIndex: number,
     endIndex: number,
-    settings: Required<BvhBuildSettings>,
-    depth = 0,
-): TempBvhNode {
+    settings: BvhBuildSettings,
+): number {
+    const nodes = _nodes;
+    const buildData = data.triangleAABBs;
     const count = endIndex - startIndex;
 
-    // create temp node
-    const node: TempBvhNode = {
-        bounds: box3.create(),
-        left: null,
-        right: null,
-        splitAxis: 0,
-        triangleStartIndex: -1,
-        triangleCount: 0,
-    };
+    // single-pass computation of both node bounds and center bounds. both are only read before the children are built
+    const bounds = _nodeBounds;
 
-    // single-pass computation of both node bounds and center bounds
-    vec3.set(_centerMin, Infinity, Infinity, Infinity);
-    vec3.set(_centerMax, -Infinity, -Infinity, -Infinity);
+    // initialize with first triangle
+    let offset = startIndex * BUILD_DATA_STRIDE;
+    bounds[0] = buildData[offset + BUILD_DATA_MIN_X];
+    bounds[1] = buildData[offset + BUILD_DATA_MIN_Y];
+    bounds[2] = buildData[offset + BUILD_DATA_MIN_Z];
+    bounds[3] = buildData[offset + BUILD_DATA_MAX_X];
+    bounds[4] = buildData[offset + BUILD_DATA_MAX_Y];
+    bounds[5] = buildData[offset + BUILD_DATA_MAX_Z];
 
-    if (count > 0) {
-        // initialize with first triangle from precomputed data
-        let offset = startIndex * BUILD_DATA_STRIDE;
-        node.bounds[0] = buildData[offset + BUILD_DATA_MIN_X];
-        node.bounds[1] = buildData[offset + BUILD_DATA_MIN_Y];
-        node.bounds[2] = buildData[offset + BUILD_DATA_MIN_Z];
-        node.bounds[3] = buildData[offset + BUILD_DATA_MAX_X];
-        node.bounds[4] = buildData[offset + BUILD_DATA_MAX_Y];
-        node.bounds[5] = buildData[offset + BUILD_DATA_MAX_Z];
-
-        // center bounds initialization
-        const cx = buildDataCenter(buildData, offset, 0);
-        const cy = buildDataCenter(buildData, offset, 1);
-        const cz = buildDataCenter(buildData, offset, 2);
-        _centerMin[0] = cx;
-        _centerMin[1] = cy;
-        _centerMin[2] = cz;
-        _centerMax[0] = cx;
-        _centerMax[1] = cy;
-        _centerMax[2] = cz;
-
-        // expand by remaining triangles (single pass for both bounds and centers)
-        for (let i = startIndex + 1; i < endIndex; i++) {
-            offset = i * BUILD_DATA_STRIDE;
-            const minX = buildData[offset + BUILD_DATA_MIN_X];
-            const minY = buildData[offset + BUILD_DATA_MIN_Y];
-            const minZ = buildData[offset + BUILD_DATA_MIN_Z];
-            const maxX = buildData[offset + BUILD_DATA_MAX_X];
-            const maxY = buildData[offset + BUILD_DATA_MAX_Y];
-            const maxZ = buildData[offset + BUILD_DATA_MAX_Z];
-
-            // expand node bounds
-            if (minX < node.bounds[0]) node.bounds[0] = minX;
-            if (minY < node.bounds[1]) node.bounds[1] = minY;
-            if (minZ < node.bounds[2]) node.bounds[2] = minZ;
-            if (maxX > node.bounds[3]) node.bounds[3] = maxX;
-            if (maxY > node.bounds[4]) node.bounds[4] = maxY;
-            if (maxZ > node.bounds[5]) node.bounds[5] = maxZ;
-
-            // expand center bounds
-            const cx = (minX + maxX) * 0.5;
-            const cy = (minY + maxY) * 0.5;
-            const cz = (minZ + maxZ) * 0.5;
-            if (cx < _centerMin[0]) _centerMin[0] = cx;
-            if (cy < _centerMin[1]) _centerMin[1] = cy;
-            if (cz < _centerMin[2]) _centerMin[2] = cz;
-            if (cx > _centerMax[0]) _centerMax[0] = cx;
-            if (cy > _centerMax[1]) _centerMax[1] = cy;
-            if (cz > _centerMax[2]) _centerMax[2] = cz;
-        }
+    // center bounds initialization
+    for (let axis = 0; axis < 3; axis++) {
+        const center = buildDataCenter(buildData, offset, axis);
+        _centerMin[axis] = center;
+        _centerMax[axis] = center;
     }
+
+    // expand by remaining triangles (single pass for both bounds and centers)
+    for (let i = startIndex + 1; i < endIndex; i++) {
+        offset = i * BUILD_DATA_STRIDE;
+        const minX = buildData[offset + BUILD_DATA_MIN_X];
+        const minY = buildData[offset + BUILD_DATA_MIN_Y];
+        const minZ = buildData[offset + BUILD_DATA_MIN_Z];
+        const maxX = buildData[offset + BUILD_DATA_MAX_X];
+        const maxY = buildData[offset + BUILD_DATA_MAX_Y];
+        const maxZ = buildData[offset + BUILD_DATA_MAX_Z];
+
+        // expand node bounds
+        if (minX < bounds[0]) bounds[0] = minX;
+        if (minY < bounds[1]) bounds[1] = minY;
+        if (minZ < bounds[2]) bounds[2] = minZ;
+        if (maxX > bounds[3]) bounds[3] = maxX;
+        if (maxY > bounds[4]) bounds[4] = maxY;
+        if (maxZ > bounds[5]) bounds[5] = maxZ;
+
+        // expand center bounds
+        const cx = (minX + maxX) * 0.5;
+        const cy = (minY + maxY) * 0.5;
+        const cz = (minZ + maxZ) * 0.5;
+        if (cx < _centerMin[0]) _centerMin[0] = cx;
+        if (cy < _centerMin[1]) _centerMin[1] = cy;
+        if (cz < _centerMin[2]) _centerMin[2] = cz;
+        if (cx > _centerMax[0]) _centerMax[0] = cx;
+        if (cy > _centerMax[1]) _centerMax[1] = cy;
+        if (cz > _centerMax[2]) _centerMax[2] = cz;
+    }
+
+    // a leaf until it is split; the numbers are written in order, so the list never has holes
+    nodes[nodeOffset + NODE_MIN_X] = bounds[0];
+    nodes[nodeOffset + NODE_MIN_Y] = bounds[1];
+    nodes[nodeOffset + NODE_MIN_Z] = bounds[2];
+    nodes[nodeOffset + NODE_MAX_X] = bounds[3];
+    nodes[nodeOffset + NODE_MAX_Y] = bounds[4];
+    nodes[nodeOffset + NODE_MAX_Z] = bounds[5];
+    nodes[nodeOffset + NODE_RIGHT_OR_START] = startIndex;
+    nodes[nodeOffset + NODE_AXIS_OR_COUNT] = -(count + 1); // negative encodes leaf + count
+
+    const childOffset = nodeOffset + NODE_STRIDE;
 
     // base case: leaf node (use configurable threshold)
     if (count <= settings.maxLeafTris) {
-        node.triangleStartIndex = startIndex;
-        node.triangleCount = count;
-        return node;
+        return childOffset;
     }
 
     // get optimal split (strategy picks its own axis and position)
-    const split = getOptimalSplit(buildData, startIndex, endIndex, node.bounds, _centerMin, _centerMax, settings.strategy);
-
-    // handle degenerate case (no valid split found)
-    if (split === null) {
-        // can't split, make this a leaf
-        node.triangleStartIndex = startIndex;
-        node.triangleCount = count;
-        return node;
+    if (!getOptimalSplit(_split, buildData, startIndex, endIndex, bounds, _centerMin, _centerMax, settings.strategy)) {
+        // can't split, stays a leaf
+        return childOffset;
     }
 
     // partition triangles using the chosen axis and position
-    const mid = partitionTriangles(data, buildData, startIndex, endIndex, split.axis, split.pos);
+    const splitAxis = _split.axis;
+    const mid = partitionTriangles(data, buildData, startIndex, endIndex, splitAxis, _split.pos);
 
     // handle degenerate split (all centers on same side)
     if (mid === startIndex || mid === endIndex) {
-        // can't split further, make this a leaf
-        node.triangleStartIndex = startIndex;
-        node.triangleCount = count;
-        return node;
+        // can't split further, stays a leaf
+        return childOffset;
     }
 
-    // recursively build children
-    node.left = buildRecursive(data, buildData, startIndex, mid, settings, depth + 1);
-    node.right = buildRecursive(data, buildData, mid, endIndex, settings, depth + 1);
-    node.splitAxis = split.axis;
-
-    return node;
+    // left child immediately follows parent, right child follows entire left subtree
+    const rightOffset = buildNode(data, childOffset, startIndex, mid, settings);
+    nodes[nodeOffset + NODE_RIGHT_OR_START] = rightOffset;
+    nodes[nodeOffset + NODE_AXIS_OR_COUNT] = splitAxis;
+    return buildNode(data, rightOffset, mid, endIndex, settings);
 }
+
+const _split = { axis: 0, pos: 0.5 };
 
 const _extent = /* @__PURE__ */ vec3.create();
 const _centerSize = /* @__PURE__ */ vec3.create();
@@ -429,6 +297,7 @@ const _centerMax = /* @__PURE__ */ vec3.create();
  * - AVERAGE: longest node bounds extent
  * - SAH: evaluates all axes for cost
  *
+ * @param out the split axis and position
  * @param buildData precomputed triangle bounds (exact min and max)
  * @param startIndex First triangle in range
  * @param endIndex One past last triangle
@@ -436,9 +305,10 @@ const _centerMax = /* @__PURE__ */ vec3.create();
  * @param centerMin Min of triangle AABB centers (precomputed)
  * @param centerMax Max of triangle AABB centers (precomputed)
  * @param strategy Split strategy constant
- * @returns Split axis and position, or null if no valid split
+ * @returns false if there is no valid split
  */
 function getOptimalSplit(
+    out: { axis: number; pos: number },
     buildData: number[],
     startIndex: number,
     endIndex: number,
@@ -446,7 +316,7 @@ function getOptimalSplit(
     centerMin: Vec3,
     centerMax: Vec3,
     strategy: BvhSplitStrategy,
-): { axis: number; pos: number } | null {
+): boolean {
     let axis = -1;
     let pos = 0;
 
@@ -722,12 +592,14 @@ function getOptimalSplit(
         throw new Error(`Invalid BVH split strategy: ${strategy}`);
     }
 
-    // Return null if no valid axis found
+    // no valid axis found
     if (axis === -1) {
-        return null;
+        return false;
     }
 
-    return { axis, pos };
+    out.axis = axis;
+    out.pos = pos;
+    return true;
 }
 
 /**
