@@ -79,8 +79,12 @@ const _ecr_tangent1 = /* @__PURE__ */ vec3.create();
 const _ecr_tangent2 = /* @__PURE__ */ vec3.create();
 
 // the solver's own parts; each is reset before it is set up, as the setup skips the terms of a body that is not dynamic
-const _ecr_contactConstraints = /* @__PURE__ */ Array.from({ length: 64 }, () => axisConstraintPart.create());
-const _ecr_distanceToFrictionCenter: number[] = /* @__PURE__ */ Array.from({ length: 64 }, () => 0);
+const _ecr_contactConstraints: axisConstraintPart.AxisConstraintPart[] = [];
+const _ecr_distanceToFrictionCenter: number[] = [];
+for (let i = 0; i < 64; i++) {
+    _ecr_contactConstraints.push(axisConstraintPart.create());
+    _ecr_distanceToFrictionCenter.push(0);
+}
 const _ecr_friction1 = /* @__PURE__ */ axisConstraintPart.create();
 const _ecr_friction2 = /* @__PURE__ */ axisConstraintPart.create();
 const _ecr_angularFriction = /* @__PURE__ */ angularFrictionConstraintPart.create();

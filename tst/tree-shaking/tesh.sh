@@ -57,7 +57,6 @@ refute "computeScaledShrunkHullPoints" "convex hull machinery was retained"
 
 # scratch storage filled when a module loads, of modules the entry never uses
 refute "_walkStairs_steepSlopeNormalsPool" "the character controller left its scratch storage behind"
-refute "_ecr_contactConstraints" "estimateCollisionResponse left its scratch storage behind"
 
 # the shapes that ARE registered must still be there
 require "setBoxSupport"

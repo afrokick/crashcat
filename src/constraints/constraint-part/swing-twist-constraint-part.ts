@@ -732,7 +732,7 @@ const _pos_q_twist = /* @__PURE__ */ quat.create();
 const _pos_inv_initial = /* @__PURE__ */ quat.create();
 const _pos_rotA = /* @__PURE__ */ mat4.create();
 const _pos_rotB = /* @__PURE__ */ mat4.create();
-const _pos_rotation_part = /* @__PURE__ */ rotationEulerConstraintPart.create();
+const _pos_rotation_part = rotationEulerConstraintPart.create();
 
 /**
  * Solve position constraints for swing-twist limits.
