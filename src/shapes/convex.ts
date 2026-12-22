@@ -21,8 +21,8 @@ import {
     createPenetrationDepth,
     PenetrationDepthStatus,
     penetrationCastShape,
-    penetrationDepthStepEPA,
-    penetrationDepthStepGJK,
+    stepSupportsEPA,
+    stepSupportsGJK,
 } from '../collision/penetration';
 import * as simplex from '../collision/simplex';
 import { createSupport, SupportFunctionMode, setPointSupport } from '../collision/support';
@@ -387,7 +387,7 @@ export function collideConvexVsConvexLocal(
     scaleA: Vec3,
     scaleB: Vec3,
 ): void {
-    const { maxSeparationDistance, collisionTolerance, penetrationTolerance } = settings;
+    const { maxSeparationDistance } = settings;
 
     // TODO: OBB3 early out?
 
@@ -428,16 +428,7 @@ export function collideConvexVsConvexLocal(
 
     let maxSeparationDistanceToUse = maxSeparationDistance;
 
-    penetrationDepthStepGJK(
-        penetrationDepth,
-        simplex,
-        supportA,
-        supportB,
-        supportA.convexRadius + maxSeparationDistanceToUse,
-        supportB.convexRadius,
-        penetrationAxis,
-        collisionTolerance,
-    );
+    stepSupportsGJK(penetrationDepth, simplex, supportA, supportB, penetrationAxis, settings);
 
     // check result of collision detection
     switch (penetrationDepth.status) {
@@ -472,7 +463,7 @@ export function collideConvexVsConvexLocal(
             mat4.copy(supportB.transform, transformBInA);
 
             // perform EPA step
-            if (!penetrationDepthStepEPA(penetrationDepth, supportA, supportB, penetrationTolerance, simplex)) {
+            if (!stepSupportsEPA(penetrationDepth, supportA, supportB, simplex, settings)) {
                 return;
             }
             break;

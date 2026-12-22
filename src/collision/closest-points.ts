@@ -8,11 +8,13 @@ export type BarycentricCoordinatesResult = {
 };
 
 export function createBarycentricCoordinatesResult(): BarycentricCoordinatesResult {
+    // isValid goes first: v8 shares the kind of an object's first field between all objects starting with the same name, so
+    // one `{ u: something else than a number }` anywhere in the application would make every write to u a heap allocation
     return {
+        isValid: false,
         u: 0,
         v: 0,
         w: 0,
-        isValid: false,
     };
 }
 
