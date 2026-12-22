@@ -308,7 +308,7 @@ function castRayVsTriangleMeshPlaced(
 
 /**
  * {@link castRayVsTriangleMesh} for a mesh body where it stands (unscaled): reads the ray and the
- * pose from their vectors instead of taking them as twenty floats
+ * pose from their vectors instead of taking them as twenty floats. public api, the library itself does not call it
  */
 export function castRayVsTriangleMeshBody(
     collector: CastRayCollector,
