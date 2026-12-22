@@ -614,12 +614,11 @@ export function warmStartLambda(part: AxisConstraintPart, warmStartRatio: number
 /**
  * Apply warm start impulse from previous frame.
  * Call this once before velocity iterations.
+ * Uses the bodies' actual inverse mass.
  *
  * @param part the constraint part
  * @param bodyA first body
  * @param bodyB second body
- * @param invMassA inverse mass of body A
- * @param invMassB inverse mass of body B
  * @param axis constraint axis (same as used in calculateConstraintProperties)
  * @param warmStartRatio scale factor for warm start (dt_new / dt_old)
  */
@@ -627,8 +626,6 @@ export function warmStart(
     part: AxisConstraintPart,
     bodyA: RigidBody,
     bodyB: RigidBody,
-    invMassA: number,
-    invMassB: number,
     axis: Vec3,
     warmStartRatio: number,
 ): void {
@@ -644,6 +641,8 @@ export function warmStart(
 
     // body a: subtract impulse (opposite direction)
     if (isDynamicA) {
+        const invMassA = mpA.invMass;
+
         // inlined subLinearVelocityStep
         // linear: v -= invMassA × (totalLambda × axis)
         mpA.linearVelocity[0] -= invMassA * (part.totalLambda * axis[0]);
@@ -666,6 +665,8 @@ export function warmStart(
 
     // body b: add impulse
     if (isDynamicB) {
+        const invMassB = mpB.invMass;
+
         // inlined addLinearVelocityStep
         // linear: v += invMassB × (totalLambda × axis)
         mpB.linearVelocity[0] += invMassB * (part.totalLambda * axis[0]);
@@ -708,6 +709,24 @@ export function solveVelocityConstraint(
     minLambda: number,
     maxLambda: number,
 ): boolean {
+    _solveVelocity_limits[0] = minLambda;
+    _solveVelocity_limits[1] = maxLambda;
+    return solveVelocityConstraintWithLimits(part, bodyA, bodyB, axis, _solveVelocity_limits);
+}
+
+const _solveVelocity_limits = [0.5, 0.5];
+
+/**
+ * Same as solveVelocityConstraint, with the limits in a list: [minLambda, maxLambda].
+ * This is too large to be inlined, where a fractional number as an argument is a heap allocation, once per velocity iteration.
+ */
+export function solveVelocityConstraintWithLimits(
+    part: AxisConstraintPart,
+    bodyA: RigidBody,
+    bodyB: RigidBody,
+    axis: Vec3,
+    limits: number[],
+): boolean {
     const movingA = bodyA.motionType !== MotionType.STATIC;
     const movingB = bodyB.motionType !== MotionType.STATIC;
     const mpA = bodyA.motionProperties;
@@ -747,7 +766,7 @@ export function solveVelocityConstraint(
 
     // lambda = -K^-1 (J v + b), the accumulated impulse clamped (with inverted bounds the max wins)
     const lambda = part.effectiveMass * (jv - getSpringBias(part.springPart, part.totalLambda));
-    const totalLambda = Math.min(Math.max(part.totalLambda + lambda, minLambda), maxLambda);
+    const totalLambda = Math.min(Math.max(part.totalLambda + lambda, limits[0]), limits[1]);
     const deltaLambda = totalLambda - part.totalLambda;
     part.totalLambda = totalLambda;
     if (deltaLambda === 0) return false;
@@ -990,16 +1009,24 @@ export function solvePositionConstraint(
     // impulse = lambda × axis, each dynamic body moved by its own inverse mass
     if (bodyA.motionType === MotionType.DYNAMIC) {
         const invMassA = bodyA.motionProperties.invMass;
-        vec3.set(_acp_sp_impulse, invMassA * (lambda * axis[0]), invMassA * (lambda * axis[1]), invMassA * (lambda * axis[2]));
+        _acp_sp_impulse[0] = invMassA * (lambda * axis[0]);
+        _acp_sp_impulse[1] = invMassA * (lambda * axis[1]);
+        _acp_sp_impulse[2] = invMassA * (lambda * axis[2]);
         subPositionStep(bodyA, _acp_sp_impulse);
-        vec3.scale(_acp_sp_angularStep, part.invI1_r1PlusUxAxis, lambda);
+        _acp_sp_angularStep[0] = part.invI1_r1PlusUxAxis[0] * lambda;
+        _acp_sp_angularStep[1] = part.invI1_r1PlusUxAxis[1] * lambda;
+        _acp_sp_angularStep[2] = part.invI1_r1PlusUxAxis[2] * lambda;
         subRotationStep(bodyA, _acp_sp_angularStep);
     }
     if (bodyB.motionType === MotionType.DYNAMIC) {
         const invMassB = bodyB.motionProperties.invMass;
-        vec3.set(_acp_sp_impulse, invMassB * (lambda * axis[0]), invMassB * (lambda * axis[1]), invMassB * (lambda * axis[2]));
+        _acp_sp_impulse[0] = invMassB * (lambda * axis[0]);
+        _acp_sp_impulse[1] = invMassB * (lambda * axis[1]);
+        _acp_sp_impulse[2] = invMassB * (lambda * axis[2]);
         addPositionStep(bodyB, _acp_sp_impulse);
-        vec3.scale(_acp_sp_angularStep, part.invI2_r2xAxis, lambda);
+        _acp_sp_angularStep[0] = part.invI2_r2xAxis[0] * lambda;
+        _acp_sp_angularStep[1] = part.invI2_r2xAxis[1] * lambda;
+        _acp_sp_angularStep[2] = part.invI2_r2xAxis[2] * lambda;
         addRotationStep(bodyB, _acp_sp_angularStep);
     }
     return true;

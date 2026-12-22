@@ -837,14 +837,10 @@ function warmStartVelocity(constraint: SliderConstraint, bodies: Bodies, warmSta
 
     // warm start motor
     if (axisConstraintPart.isActive(constraint.motorConstraintPart)) {
-        const invMassA = bodyA.motionType === MotionType.DYNAMIC ? bodyA.motionProperties.invMass : 0;
-        const invMassB = bodyB.motionType === MotionType.DYNAMIC ? bodyB.motionProperties.invMass : 0;
         axisConstraintPart.warmStart(
             constraint.motorConstraintPart,
             bodyA,
             bodyB,
-            invMassA,
-            invMassB,
             constraint.worldSpaceSliderAxis,
             warmStartImpulseRatio,
         );
@@ -865,14 +861,10 @@ function warmStartVelocity(constraint: SliderConstraint, bodies: Bodies, warmSta
 
     // warm start limits
     if (axisConstraintPart.isActive(constraint.positionLimitsConstraintPart)) {
-        const invMassA = bodyA.motionType === MotionType.DYNAMIC ? bodyA.motionProperties.invMass : 0;
-        const invMassB = bodyB.motionType === MotionType.DYNAMIC ? bodyB.motionProperties.invMass : 0;
         axisConstraintPart.warmStart(
             constraint.positionLimitsConstraintPart,
             bodyA,
             bodyB,
-            invMassA,
-            invMassB,
             constraint.worldSpaceSliderAxis,
             warmStartImpulseRatio,
         );
