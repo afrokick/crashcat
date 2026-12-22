@@ -13,6 +13,9 @@ export type CCD = {
     /** CCD bodies detected this frame */
     ccdBodies: CCDBody[];
 
+    /** @internal entries of ccdBodies written so far, while velocity integration fills it */
+    numCCDBodies: number;
+
     /** indices into ccdBodies in time of impact order, so the records and every body's ccdBodyIndex stay put */
     order: number[];
 };
@@ -103,6 +106,7 @@ export function resetCCDBody(ccdBody: CCDBody): void {
 export function init(): CCD {
     return {
         ccdBodies: [],
+        numCCDBodies: 0,
         order: [],
     };
 }
@@ -114,15 +118,47 @@ export function clear(state: CCD, bodies: Bodies): void {
     // release ccd bodies and unlink their bodies. only bodies with a ccd record ever point at one,
     // so this stays proportional to the ccd body count rather than the body pool. a slot recycled
     // by a body removed and re-created between steps already reads -1, so the write is harmless.
-    for (let i = 0; i < state.ccdBodies.length; i++) {
+    // last first, which is where the pool finds the one to release at once.
+    for (let i = state.numCCDBodies - 1; i >= 0; i--) {
         const ccdBody = state.ccdBodies[i];
         bodies.pool[ccdBody.bodyIndex].ccdBodyIndex = -1;
         ccdBodyPool.release(ccdBody);
     }
 
-    // empty ccd bodies array
-    state.ccdBodies.length = 0;
-    state.order.length = 0;
+    // the lists are written from index 0 and cut once at the end, as emptying them first would drop their storage and
+    // grow it anew every step
+    state.numCCDBodies = 0;
+}
+
+/**
+ * whether a point moved by the displacement meets the box: rayHitsBox3 of a ray of the displacement itself and length 1.
+ * the vectors are passed whole, as their numbers would be a heap allocation each in a call that is not inlined
+ */
+export function sweepHitsBox(origin: Vec3, displacement: Vec3, box: Box3): boolean {
+    let tNear = 0;
+    let tFar = 1;
+
+    for (let axis = 0; axis < 3; axis++) {
+        const o = origin[axis];
+        const d = displacement[axis];
+        const min = box[axis];
+        const max = box[axis + 3];
+
+        if (Math.abs(d) < 1e-10) {
+            if (o < min || o > max) return false;
+        } else {
+            const inv = 1 / d;
+            const tMin = (min - o) * inv;
+            const tMax = (max - o) * inv;
+            const tEnter = inv < 0 ? tMax : tMin;
+            const tExit = inv < 0 ? tMin : tMax;
+            if (tEnter > tNear) tNear = tEnter;
+            if (tExit < tFar) tFar = tExit;
+            if (tFar < tNear) return false;
+        }
+    }
+
+    return true;
 }
 
 const _computeSweptAABB_endAABB = /* @__PURE__ */ box3.create();

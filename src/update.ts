@@ -10,7 +10,6 @@ import { EMPTY_SUB_SHAPE_ID } from './body/sub-shape';
 import type { BodyVisitor } from './broadphase/body-visitor';
 import * as broadphase from './broadphase/broadphase';
 import * as ccd from './ccd';
-import { rayHitsBox3 } from './collision/cast-utils';
 import { collidePlacedWithInternalEdgeRemoval } from './collision/internal-edge-removing-collector';
 import {
     type CastShapeCollector,
@@ -38,6 +37,7 @@ import { MAX_CONTACT_POINTS } from './manifold/manifold';
 import * as pairs from './pairs';
 import { getShapeInnerRadius, getShapeMaterial } from './shapes/shapes';
 import { translateFace } from './utils/face';
+import { sortIndices } from './utils/sort-indices';
 import type { World } from './world';
 
 /**
@@ -1115,8 +1115,8 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
                 // acquire CCD body from pool
                 const ccdBody = ccd.ccdBodyPool.request();
                 ccd.resetCCDBody(ccdBody);
-                const ccdIndex = world.ccd.ccdBodies.length;
-                world.ccd.ccdBodies.push(ccdBody);
+                const ccdIndex = world.ccd.numCCDBodies++;
+                world.ccd.ccdBodies[ccdIndex] = ccdBody;
                 body.ccdBodyIndex = ccdIndex;
 
                 // initialize CCD body
@@ -1146,6 +1146,9 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
             rigidBodyStep.deriveTransform(body);
         }
     }
+
+    // cut the list to the bodies found this step
+    if (world.ccd.ccdBodies.length > world.ccd.numCCDBodies) world.ccd.ccdBodies.length = world.ccd.numCCDBodies;
 }
 
 /**
@@ -1183,7 +1186,8 @@ const ccdCastShapeCollector: CastShapeCollector & {
     ccdBody: null! as ccd.CCDBody,
     bodyA: null! as RigidBody,
     bodyB: null! as RigidBody,
-    timeStep: 0,
+    // null, so v8 keeps a reference to the number and does not allocate it anew for every call it is passed to
+    timeStep: null! as number,
 
     // result state
     bodyIdB: -1,
@@ -1293,7 +1297,7 @@ const ccdBodyVisitor: BodyVisitor & {
     world: null! as World,
     ccdBody: null! as ccd.CCDBody,
     bodyA: null! as RigidBody,
-    timeStep: 0,
+    timeStep: null! as number,
     earlyOutFraction: Number.MAX_VALUE,
 
     castSettings: createDefaultCastShapeSettings(),
@@ -1360,25 +1364,7 @@ const ccdBodyVisitor: BodyVisitor & {
         // ray vs AABB test: early-out if the swept path can't reach the expanded AABB. the ray is
         // the relative displacement itself with length 1, so slab t-values and the cap are both
         // sweep fractions (a world-length cap would wrongly cull sweeps shorter than 1 unit).
-        if (
-            !rayHitsBox3(
-                this.bodyA.position[0],
-                this.bodyA.position[1],
-                this.bodyA.position[2],
-                _ccd_relativeDisplacement[0],
-                _ccd_relativeDisplacement[1],
-                _ccd_relativeDisplacement[2],
-                1,
-                _ccd_expandedAABB[0],
-                _ccd_expandedAABB[1],
-                _ccd_expandedAABB[2],
-                _ccd_expandedAABB[3],
-                _ccd_expandedAABB[4],
-                _ccd_expandedAABB[5],
-            )
-        ) {
-            return;
-        }
+        if (!ccd.sweepHitsBox(this.bodyA.position, _ccd_relativeDisplacement, _ccd_expandedAABB)) return;
 
         // narrowphase: shape cast
         ccdCastShapeCollector.setup(this.ccdBody, this.bodyA, bodyB, this.timeStep);
@@ -1772,20 +1758,18 @@ function applyCCD(world: World, ccdBody: ccd.CCDBody, bodyA: RigidBody, bodyB: R
     }
 }
 
-let _compareCCDOrder_ccdBodies: ccd.CCDBody[] = [];
-
-/** comparator for sorting CCD body indices by time of impact */
-function compareCCDOrder(indexA: number, indexB: number): number {
-    const a = _compareCCDOrder_ccdBodies[indexA];
-    const b = _compareCCDOrder_ccdBodies[indexB];
+/** whether the CCD body at indexA is resolved before the one at indexB: by time of impact */
+function isCCDBodyBefore(indexA: number, indexB: number, ccdBodies: ccd.CCDBody[]): boolean {
+    const a = ccdBodies[indexA];
+    const b = ccdBodies[indexB];
 
     // primary sort: time of impact (earliest first)
     if (a.fractionPlusSlop !== b.fractionPlusSlop) {
-        return a.fractionPlusSlop - b.fractionPlusSlop;
+        return a.fractionPlusSlop < b.fractionPlusSlop;
     }
 
     // secondary sort: deterministic tie-breaker using bodyIndex
-    return a.bodyIndex - b.bodyIndex;
+    return a.bodyIndex < b.bodyIndex;
 }
 
 /**
@@ -1795,14 +1779,12 @@ function compareCCDOrder(indexA: number, indexB: number): number {
 function sortCCDBodies(state: ccd.CCD): void {
     const order = state.order;
     const count = state.ccdBodies.length;
-    order.length = count;
     for (let i = 0; i < count; i++) {
         order[i] = i;
     }
-    if (count <= 1) return;
+    if (order.length > count) order.length = count;
 
-    _compareCCDOrder_ccdBodies = state.ccdBodies;
-    order.sort(compareCCDOrder);
+    sortIndices(order, isCCDBodyBefore, state.ccdBodies, undefined);
 }
 
 const _resolveCCDContacts_movement = /* @__PURE__ */ vec3.create();

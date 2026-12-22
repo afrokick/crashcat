@@ -1,31 +1,25 @@
+/** keeps created objects to hand out again. the ones handed out are the first `numUsed` of one list, which never shrinks */
 export function pool<T>(create: () => T) {
-    const used: T[] = [];
-    const free: T[] = [];
+    const items: T[] = [];
+    let numUsed = 0;
 
     return {
         request: (): T => {
-            if (free.length > 0) {
-                const item = free.pop()!;
-                used.push(item);
-                return item;
-            } else {
-                const item = create();
-                used.push(item);
-                return item;
-            }
+            if (numUsed === items.length) items.push(create());
+            return items[numUsed++];
         },
         release: (item: T): void => {
-            const index = used.indexOf(item);
-            if (index !== -1) {
-                used.splice(index, 1);
-                free.push(item);
+            // from the end, where an item released in reverse order of the requests is found at once
+            for (let i = numUsed - 1; i >= 0; i--) {
+                if (items[i] !== item) continue;
+                numUsed--;
+                items[i] = items[numUsed];
+                items[numUsed] = item;
+                return;
             }
         },
         reset: (): void => {
-            while (used.length > 0) {
-                const item = used.pop()!;
-                free.push(item);
-            }
+            numUsed = 0;
         },
     };
 }
