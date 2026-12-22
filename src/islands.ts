@@ -25,12 +25,20 @@ export type Islands = {
     bodyIslands: number[];
     /** contact links: contact index -> minimum active body index */
     contactLinks: number[];
+    /** number of valid entries in contactLinks */
+    numContactLinks: number;
     /** constraint links: active constraint index -> minimum active body index */
     constraintLinks: number[];
     /** active constraint IDs in order (dense array of active constraints) */
     constraintIds: ConstraintId[];
-    /** finalized islands data (available after finalize() is called) */
+    /** number of valid entries in constraintLinks and constraintIds */
+    numConstraintLinks: number;
+    /** finalized islands data, largest first (available after finalize() is called) */
     islands: Island[];
+    /** island objects in build order, one per island of the busiest step so far: they and their lists are reused across steps */
+    pool: Island[];
+    /** scratch for ordering the islands by size: number of islands per size, then the next place for each size */
+    sizePlaces: number[];
 };
 
 /** island data after finalization */
@@ -43,6 +51,12 @@ export type Island = {
     contactIndices: number[];
     /** constraint IDs in this island (packed ConstraintId with type, index, seq) */
     constraintIds: ConstraintId[];
+    /** @internal entries of bodyIndices written so far, while finalize fills it */
+    numBodies: number;
+    /** @internal entries of contactIndices written so far, while finalize fills it */
+    numContacts: number;
+    /** @internal entries of constraintIds written so far, while finalize fills it */
+    numConstraints: number;
     /** number of velocity solver iterations for this island */
     numVelocitySteps: number;
     /** number of position solver iterations for this island */
@@ -55,10 +69,36 @@ export function init(): Islands {
         bodyLinks: [],
         bodyIslands: [],
         contactLinks: [],
+        numContactLinks: 0,
         constraintLinks: [],
         constraintIds: [],
+        numConstraintLinks: 0,
         islands: [],
+        pool: [],
+        sizePlaces: [],
     };
+}
+
+function createIsland(): Island {
+    return {
+        index: -1,
+        bodyIndices: [],
+        contactIndices: [],
+        constraintIds: [],
+        numBodies: 0,
+        numContacts: 0,
+        numConstraints: 0,
+        numVelocitySteps: 0,
+        numPositionSteps: 0,
+    };
+}
+
+/**
+ * cut a list to the entries written this step. the lists are written from index 0 and cut once at the end, as emptying one
+ * first would drop its storage and grow it anew every step
+ */
+function truncate(list: number[], length: number): void {
+    if (list.length > length) list.length = length;
 }
 
 /** initialize island builder with active bodies (dynamic + kinematic), each active body starts as its own island */
@@ -70,12 +110,11 @@ export function prepare(state: Islands, bodies: Bodies, numContactConstraints: n
     // body.islandIndex is assigned for every active body in finalize and cleared when a body leaves
     // the active set (sleep.removeBodyFromActiveBodies), so there is no pool-wide reset here
 
+    // the link lists are written by index and never shortened, so they stop allocating once grown
     const numActiveBodies = bodies.activeBodyCount;
-    state.bodyLinks.length = numActiveBodies;
-    state.bodyIslands.length = numActiveBodies;
 
-    // size contactLinks to this step's contact constraints and initialize to INACTIVE_INDEX
-    state.contactLinks.length = numContactConstraints;
+    // initialize this step's contact links to INACTIVE_INDEX
+    state.numContactLinks = numContactConstraints;
     for (let i = 0; i < numContactConstraints; i++) {
         state.contactLinks[i] = INACTIVE_BODY_INDEX;
     }
@@ -86,9 +125,8 @@ export function prepare(state: Islands, bodies: Bodies, numContactConstraints: n
         state.bodyIslands[i] = 0;
     }
 
-    // reset constraint tracking arrays (will be populated by linkConstraint calls)
-    state.constraintLinks.length = 0;
-    state.constraintIds.length = 0;
+    // reset constraint tracking (will be populated by linkConstraint calls)
+    state.numConstraintLinks = 0;
 }
 
 /** get the lowest body index in an island chain, this follows the chain without path compression - compression happens in LinkBodies */
@@ -174,8 +212,9 @@ export function linkConstraint(
     }
 
     // store the constraint ID and its dynamic body's active index (both arrays grow together)
-    state.constraintIds.push(constraintId);
-    state.constraintLinks.push(firstDynamic(bodyA, bodyB).activeIndex);
+    const link = state.numConstraintLinks++;
+    state.constraintIds[link] = constraintId;
+    state.constraintLinks[link] = firstDynamic(bodyA, bodyB).activeIndex;
 }
 
 /**
@@ -230,11 +269,41 @@ export function linkUserConstraints(state: Islands, constraintsState: Constraint
     }
 }
 
-/** compare islands by constraint count for sorting */
-function compareIslandSize(a: Island, b: Island): number {
-    const numConstraintsA = a.contactIndices.length + a.constraintIds.length;
-    const numConstraintsB = b.contactIndices.length + b.constraintIds.length;
-    return numConstraintsB - numConstraintsA;
+/**
+ * Order the first numIslands of the pool into state.islands by constraint count, largest first and build order within a size.
+ * A counting sort: sizes are small integers, and it needs no comparisons and no temporary lists.
+ */
+function orderIslandsBySize(state: Islands, numIslands: number): void {
+    const { pool, islands, sizePlaces } = state;
+
+    let maxSize = 0;
+    for (let i = 0; i < numIslands; i++) {
+        const island = pool[i];
+        const size = island.numContacts + island.numConstraints;
+        if (size > maxSize) maxSize = size;
+    }
+
+    for (let size = 0; size <= maxSize; size++) sizePlaces[size] = 0;
+    for (let i = 0; i < numIslands; i++) {
+        const island = pool[i];
+        sizePlaces[island.numContacts + island.numConstraints]++;
+    }
+
+    // counts to first places, largest size first
+    let place = 0;
+    for (let size = maxSize; size >= 0; size--) {
+        const count = sizePlaces[size];
+        sizePlaces[size] = place;
+        place += count;
+    }
+
+    // grown in order, so the list stays packed
+    for (let i = islands.length; i < numIslands; i++) islands.push(pool[i]);
+    for (let i = 0; i < numIslands; i++) {
+        const island = pool[i];
+        islands[sizePlaces[island.numContacts + island.numConstraints]++] = island;
+    }
+    if (islands.length > numIslands) islands.length = numIslands;
 }
 
 /**
@@ -264,29 +333,17 @@ export function finalize(state: Islands, bodies: Bodies, constraintsState: Const
         }
     }
 
-    // island objects and their arrays are reused across steps
-    const islands = state.islands;
+    // island objects and their lists are reused across steps
+    const pool = state.pool;
     for (let i = 0; i < numIslands; i++) {
-        const island = islands[i];
-        if (island === undefined) {
-            islands[i] = {
-                index: i,
-                bodyIndices: [],
-                contactIndices: [],
-                constraintIds: [],
-                numVelocitySteps: 0,
-                numPositionSteps: 0,
-            };
-        } else {
-            island.index = i;
-            island.bodyIndices.length = 0;
-            island.contactIndices.length = 0;
-            island.constraintIds.length = 0;
-            island.numVelocitySteps = 0;
-            island.numPositionSteps = 0;
-        }
+        if (i === pool.length) pool.push(createIsland());
+        const island = pool[i];
+        island.numBodies = 0;
+        island.numContacts = 0;
+        island.numConstraints = 0;
+        island.numVelocitySteps = 0;
+        island.numPositionSteps = 0;
     }
-    islands.length = numIslands;
 
     // group bodies by island using the active body list.
     // bodies in activeBodyIndices are guaranteed non-pooled (active bodies never include pooled slots)
@@ -294,11 +351,12 @@ export function finalize(state: Islands, bodies: Bodies, constraintsState: Const
         const islandIndex = state.bodyIslands[activeIndex];
         assert(islandIndex >= 0 && islandIndex < numIslands, 'Invalid island index');
 
-        islands[islandIndex].bodyIndices.push(activeIndex);
+        const island = pool[islandIndex];
+        island.bodyIndices[island.numBodies++] = activeIndex;
     }
 
     // map contacts to islands, roup contacts by the island of the active body they link to
-    for (let contactIndex = 0; contactIndex < state.contactLinks.length; contactIndex++) {
+    for (let contactIndex = 0; contactIndex < state.numContactLinks; contactIndex++) {
         const activeBodyIndex = state.contactLinks[contactIndex];
 
         // skip if marked as INACTIVE_INDEX (both bodies static or contact not linked)
@@ -309,11 +367,12 @@ export function finalize(state: Islands, bodies: Bodies, constraintsState: Const
         const islandIndex = state.bodyIslands[activeBodyIndex];
         assert(islandIndex >= 0 && islandIndex < numIslands, 'Invalid island index');
 
-        islands[islandIndex].contactIndices.push(contactIndex);
+        const island = pool[islandIndex];
+        island.contactIndices[island.numContacts++] = contactIndex;
     }
 
     // map constraints to islands using the unified constraint arrays
-    for (let activeConstraintIndex = 0; activeConstraintIndex < state.constraintIds.length; activeConstraintIndex++) {
+    for (let activeConstraintIndex = 0; activeConstraintIndex < state.numConstraintLinks; activeConstraintIndex++) {
         const activeBodyIndex = state.constraintLinks[activeConstraintIndex];
 
         // skip if marked as INACTIVE_INDEX (both bodies static or constraint not linked)
@@ -325,17 +384,22 @@ export function finalize(state: Islands, bodies: Bodies, constraintsState: Const
         assert(islandIndex >= 0 && islandIndex < numIslands, 'Invalid island index');
 
         // push the constraint ID (not the active index) - the ID contains type, index, seq
-        islands[islandIndex].constraintIds.push(state.constraintIds[activeConstraintIndex]);
+        const island = pool[islandIndex];
+        island.constraintIds[island.numConstraints++] = state.constraintIds[activeConstraintIndex];
     }
 
     // sort islands by constraint count so the biggest islands go first for better load balancing
     // (matching JoltPhysics: jobs that take longest run first to improve parallel efficiency)
-    islands.sort(compareIslandSize);
+    orderIslandsBySize(state, numIslands);
+    const islands = state.islands;
 
     // update island indices after sorting, and tag each body with its island's sorted index
     for (let i = 0; i < islands.length; i++) {
         const island = islands[i];
         island.index = i;
+        truncate(island.bodyIndices, island.numBodies);
+        truncate(island.contactIndices, island.numContacts);
+        truncate(island.constraintIds, island.numConstraints);
         const bodyIndices = island.bodyIndices;
         for (let bi = 0; bi < bodyIndices.length; bi++) {
             bodies.pool[bodies.activeBodyIndices[bodyIndices[bi]]].islandIndex = i;
