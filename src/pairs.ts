@@ -77,6 +77,8 @@ export type Pairs = {
      * (invariant: flag set ⟺ index present here); insertion order is deterministic.
      */
     moved: number[];
+    /** number of queued entries in moved: the list keeps its length, so refilling it every step does not grow it anew */
+    movedCount: number;
 
     /**
      * how far into the active body list this step's pairs have been found. a body a contact wakes during the
@@ -114,6 +116,7 @@ export function init(): Pairs {
         firstContact: [],
         collidingPairCount: 0,
         moved: [],
+        movedCount: 0,
         activeReadIndex: 0,
     };
 }
@@ -122,7 +125,7 @@ export function init(): Pairs {
 export function markMoved(pairs: Pairs, body: RigidBody): void {
     if (body.inMoveSet) return;
     body.inMoveSet = true;
-    pairs.moved.push(body.index);
+    pairs.moved[pairs.movedCount++] = body.index;
 }
 
 /**
@@ -469,7 +472,7 @@ export function findCollidingPairs(world: World, speculativeContactDistance: num
     // speculative distance) and register new persistent pairs. runs BEFORE the sweep so pairs
     // discovered this frame emit through the same single point this same frame (output-identity).
     const moved = pairs.moved;
-    for (let i = 0; i < moved.length; i++) {
+    for (let i = 0; i < pairs.movedCount; i++) {
         const body = pool[moved[i]];
 
         // guard against bodies removed (and not reused) after being marked this frame
@@ -495,7 +498,7 @@ export function findCollidingPairs(world: World, speculativeContactDistance: num
 
     // moved flags intentionally stay set through the sweep — the frame-invariant skip below reads
     // them. the discovery batch is consumed (flags cleared, entries dequeued) after the sweep.
-    const discoveredCount = moved.length;
+    const discoveredCount = pairs.movedCount;
 
     // --- (b) sweep: walk the persistent pair set, destroying separated pairs and emitting the rest
     // using exactly the old emission criterion. record indices are stable (freelist storage), so the
@@ -577,10 +580,10 @@ export function findCollidingPairs(world: World, speculativeContactDistance: num
     for (let i = 0; i < discoveredCount; i++) {
         pool[moved[i]].inMoveSet = false;
     }
-    if (moved.length > discoveredCount) {
-        moved.copyWithin(0, discoveredCount);
+    if (pairs.movedCount > discoveredCount) {
+        moved.copyWithin(0, discoveredCount, pairs.movedCount);
     }
-    moved.length -= discoveredCount;
+    pairs.movedCount -= discoveredCount;
 
     pairs.activeReadIndex = world.bodies.activeBodyCount;
 }

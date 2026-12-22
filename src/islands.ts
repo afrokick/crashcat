@@ -401,9 +401,8 @@ export function finalize(state: Islands, bodies: Bodies, constraintsState: Const
  * of three over all active bodies (jolt: PhysicsSystem::CheckSleepAndUpdateBounds)
  */
 export function finishIslandStep(island: Island, world: World, deltaTime: number): void {
-    const allowSleeping = world.settings.sleeping.allowSleeping;
-    const timeBeforeSleep = world.settings.sleeping.timeBeforeSleep;
-    const maxMovement = world.settings.sleeping.pointVelocitySleepThreshold * timeBeforeSleep;
+    const sleeping = world.settings.sleeping;
+    const allowSleeping = sleeping.allowSleeping;
 
     let allCanSleep = allowSleeping;
 
@@ -417,7 +416,7 @@ export function finishIslandStep(island: Island, world: World, deltaTime: number
         rigidBody.clearForces(body);
 
         if (allowSleeping && body.motionType === MotionType.DYNAMIC) {
-            if (!updateSleepState(body, deltaTime, maxMovement, timeBeforeSleep)) {
+            if (!updateSleepState(body, sleeping, deltaTime)) {
                 allCanSleep = false;
             }
         }
