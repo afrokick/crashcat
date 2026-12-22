@@ -10,8 +10,8 @@ fail=0
 # $1 = the string that must NOT appear, $2 = what its presence would mean. it has to be in the build itself, or the check
 # could never fail: an enum member, for one, is a plain number there
 refute() {
-    if ! grep -q "$1" ../../dist/index.js; then
-        echo "FAIL: '$1' is not in dist/index.js at all — the check is stale"
+    if ! grep -q "$1" ../../dist/*.js; then
+        echo "FAIL: '$1' is not in the build at all — the check is stale"
         fail=1
     elif grep -q "$1" dist/output.js; then
         echo "FAIL: found '$1' in the bundle — $2"
@@ -34,9 +34,9 @@ require() {
 # every module-level def must be marked as pure on the define call itself, not only on the function around it: rolldown
 # 1.0.0-rc.12 (vite 8.0.3) inlines that function and drops its mark, which kept every shape and constraint, 182 kB instead
 # of 46 kB for this entry. the rolldown used here does not, so the check is on the text of the build.
-unmarked=$(grep -E 'define(Shape|Constraint)\(\{' ../../dist/index.js | grep -vcE '/\* @__PURE__ \*/ define(Shape|Constraint)\(\{' || true)
+unmarked=$(grep -E 'define(Shape|Constraint)\(\{' ../../dist/*.js | grep -vcE '/\* @__PURE__ \*/ define(Shape|Constraint)\(\{' || true)
 if [ "$unmarked" -ne 0 ]; then
-    echo "FAIL: $unmarked defs in dist/index.js call defineShape or defineConstraint without a pure mark"
+    echo "FAIL: $unmarked defs in the build call defineShape or defineConstraint without a pure mark"
     fail=1
 else
     echo "ok: every def is marked as pure"
