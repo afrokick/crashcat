@@ -1806,9 +1806,7 @@ const _solvePos_rotB = /* @__PURE__ */ mat4.create();
  * @param contactConstraints contact constraint state
  * @param bodies body array
  * @param constraintIndices indices of constraints to solve (from island)
- * @param penetrationSlop allowed penetration before correction
- * @param baumgarteFactor position correction factor 0-1
- * @param maxPenetrationDistance maximum distance to correct in a single iteration
+ * @param solverSettings allowed penetration, position correction factor and maximum correction in a single iteration
  * @returns true if any impulses were applied
  *
  */
@@ -1816,10 +1814,11 @@ export function solvePositionConstraintsForIsland(
     contactConstraints: ContactConstraints,
     bodies: Bodies,
     constraintIndices: number[],
-    penetrationSlop: number,
-    baumgarteFactor: number,
-    maxPenetrationDistance: number,
+    solverSettings: WorldSettings['solver'],
 ): boolean {
+    const penetrationSlop = solverSettings.penetrationSlop;
+    const baumgarteFactor = solverSettings.baumgarteFactor;
+    const maxPenetrationDistance = solverSettings.maxPenetrationDistance;
     let anyImpulseApplied = false;
 
     for (let i = 0; i < constraintIndices.length; i++) {
@@ -1875,21 +1874,25 @@ export function solvePositionConstraintsForIsland(
                 inertiaComputed = true;
                 if (bodyA.motionType === MotionType.DYNAMIC) {
                     getInverseInertiaForRotation(_solvePos_invInertiaA, bodyA.motionProperties, _solvePos_rotA);
+                    if (constraint.invInertiaScaleA !== 1) {
+                        mat4.multiplyScalar(_solvePos_invInertiaA, _solvePos_invInertiaA, constraint.invInertiaScaleA);
+                    }
                 }
                 if (bodyB.motionType === MotionType.DYNAMIC) {
                     getInverseInertiaForRotation(_solvePos_invInertiaB, bodyB.motionProperties, _solvePos_rotB);
+                    if (constraint.invInertiaScaleB !== 1) {
+                        mat4.multiplyScalar(_solvePos_invInertiaB, _solvePos_invInertiaB, constraint.invInertiaScaleB);
+                    }
                 }
             }
 
             // recalculate constraint properties with current inertia and moment arms
-            axisConstraintPart.calculateConstraintPropertiesWithMassOverride(
+            axisConstraintPart.calculateConstraintProperties(
                 cp.normalConstraint,
                 bodyA,
                 bodyB,
                 constraint.invMassA,
                 constraint.invMassB,
-                constraint.invInertiaScaleA,
-                constraint.invInertiaScaleB,
                 _solvePos_invInertiaA,
                 _solvePos_invInertiaB,
                 rA,

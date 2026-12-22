@@ -278,9 +278,7 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
                     world.contactConstraints,
                     world.bodies,
                     island.contactIndices,
-                    world.settings.solver.penetrationSlop,
-                    world.settings.solver.baumgarteFactor,
-                    world.settings.solver.maxPenetrationDistance,
+                    world.settings.solver,
                 );
             }
 

@@ -1032,6 +1032,23 @@ export function solvePositionConstraintWithMassOverride(
     C: number,
     baumgarte: number,
 ): boolean {
+    _acp_sp_terms[0] = invMassA;
+    _acp_sp_terms[1] = invMassB;
+    _acp_sp_terms[2] = C;
+    _acp_sp_terms[3] = baumgarte;
+    return solvePositionTerms(part, bodyA, bodyB, axis);
+}
+
+/** the numbers of solvePositionConstraintWithMassOverride: invMassA, invMassB, C, baumgarte */
+const _acp_sp_terms: number[] = [0.5, 0.5, 0.5, 0.5];
+
+/** the position solve itself. its numbers are in _acp_sp_terms, as each would be a heap allocation as an argument */
+function solvePositionTerms(part: AxisConstraintPart, bodyA: RigidBody, bodyB: RigidBody, axis: Vec3): boolean {
+    const invMassA = _acp_sp_terms[0];
+    const invMassB = _acp_sp_terms[1];
+    const C = _acp_sp_terms[2];
+    const baumgarte = _acp_sp_terms[3];
+
     // Only apply position constraint when the constraint is hard
     // Soft constraints (springs) use velocity bias instead
     if (C === 0 || !isActive(part) || isSpringActive(part.springPart)) {
