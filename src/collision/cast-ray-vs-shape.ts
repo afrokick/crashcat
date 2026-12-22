@@ -1,4 +1,5 @@
 import { EMPTY_SUB_SHAPE_ID } from '../body/sub-shape';
+import { clearArray } from '../utils/clear-array';
 import { pool } from '../utils/pool';
 import { INITIAL_EARLY_OUT_FRACTION, SHOULD_EARLY_OUT_FRACTION } from './cast-utils';
 
@@ -86,7 +87,7 @@ export class AllCastRayCollector implements CastRayCollector {
     reset(): void {
         this.bodyIdB = -1;
         this.hitPool.reset();
-        this.hits.length = 0;
+        clearArray(this.hits);
         this.earlyOutFraction = INITIAL_EARLY_OUT_FRACTION;
     }
 
