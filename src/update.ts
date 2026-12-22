@@ -1066,6 +1066,9 @@ const _velocity_displacement = /* @__PURE__ */ vec3.create();
 
 /** integrates velocities into positions (p += v*dt) and angular velocities into orientations */
 function velocityIntegrationUpdate(world: World, timeStep: number): void {
+    const ccdBodies = world.ccd.ccdBodyStorage;
+    let numCCDBodies = 0;
+
     for (let i = 0; i < world.bodies.activeBodyCount; i++) {
         const body = world.bodies.pool[world.bodies.activeBodyIndices[i]];
         if (body.sleeping) continue;
@@ -1115,8 +1118,8 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
                 // acquire CCD body from pool
                 const ccdBody = ccd.ccdBodyPool.request();
                 ccd.resetCCDBody(ccdBody);
-                const ccdIndex = world.ccd.numCCDBodies++;
-                world.ccd.ccdBodies[ccdIndex] = ccdBody;
+                const ccdIndex = numCCDBodies++;
+                ccdBodies[ccdIndex] = ccdBody;
                 body.ccdBodyIndex = ccdIndex;
 
                 // initialize CCD body
@@ -1148,7 +1151,8 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
     }
 
     // cut the list to the bodies found this step
-    if (world.ccd.ccdBodies.length > world.ccd.numCCDBodies) world.ccd.ccdBodies.length = world.ccd.numCCDBodies;
+    if (ccdBodies.length > numCCDBodies) ccdBodies.length = numCCDBodies;
+    world.ccd.ccdBodies = ccdBodies;
 }
 
 /**
@@ -1777,7 +1781,7 @@ function isCCDBodyBefore(indexA: number, indexB: number, ccdBodies: ccd.CCDBody[
  * sorts indices into state.order, so the records and every body's ccdBodyIndex stay where they are.
  */
 function sortCCDBodies(state: ccd.CCD): void {
-    const order = state.order;
+    const order = state.orderStorage;
     const count = state.ccdBodies.length;
     for (let i = 0; i < count; i++) {
         order[i] = i;
@@ -1785,6 +1789,7 @@ function sortCCDBodies(state: ccd.CCD): void {
     if (order.length > count) order.length = count;
 
     sortIndices(order, isCCDBodyBefore, state.ccdBodies, undefined);
+    state.order = order;
 }
 
 const _resolveCCDContacts_movement = /* @__PURE__ */ vec3.create();

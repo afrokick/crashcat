@@ -13,11 +13,14 @@ export type CCD = {
     /** CCD bodies detected this frame */
     ccdBodies: CCDBody[];
 
-    /** @internal entries of ccdBodies written so far, while velocity integration fills it */
-    numCCDBodies: number;
-
     /** indices into ccdBodies in time of impact order, so the records and every body's ccdBodyIndex stay put */
     order: number[];
+
+    /** @internal the list behind ccdBodies, kept between steps. see clear */
+    ccdBodyStorage: CCDBody[];
+
+    /** @internal the list behind order */
+    orderStorage: number[];
 };
 
 /**
@@ -104,14 +107,15 @@ export function resetCCDBody(ccdBody: CCDBody): void {
 }
 
 export function init(): CCD {
-    return {
-        ccdBodies: [],
-        numCCDBodies: 0,
-        order: [],
-    };
+    const ccdBodies: CCDBody[] = [];
+    const order: number[] = [];
+    return { ccdBodies, order, ccdBodyStorage: ccdBodies, orderStorage: order };
 }
 
 export const ccdBodyPool = /* @__PURE__ */ pool(createCCDBody);
+
+const NO_CCD_BODIES: CCDBody[] = [];
+const NO_ORDER: number[] = [];
 
 /** clear CCD state for a new physics step, clears state from previous frame */
 export function clear(state: CCD, bodies: Bodies): void {
@@ -119,15 +123,16 @@ export function clear(state: CCD, bodies: Bodies): void {
     // so this stays proportional to the ccd body count rather than the body pool. a slot recycled
     // by a body removed and re-created between steps already reads -1, so the write is harmless.
     // last first, which is where the pool finds the one to release at once.
-    for (let i = state.numCCDBodies - 1; i >= 0; i--) {
+    for (let i = state.ccdBodies.length - 1; i >= 0; i--) {
         const ccdBody = state.ccdBodies[i];
         bodies.pool[ccdBody.bodyIndex].ccdBodyIndex = -1;
         ccdBodyPool.release(ccdBody);
     }
 
-    // the lists are written from index 0 and cut once at the end, as emptying them first would drop their storage and
-    // grow it anew every step
-    state.numCCDBodies = 0;
+    // no records until velocity integration finds this step's. empty lists take the place of the filled ones: emptying those
+    // would drop their storage, to be grown anew every step
+    state.ccdBodies = NO_CCD_BODIES;
+    state.order = NO_ORDER;
 }
 
 /**
