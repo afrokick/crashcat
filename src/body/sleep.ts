@@ -1,5 +1,6 @@
 import { type Vec3, vec3 } from 'math';
 import type { World } from '../world';
+import type { WorldSettings } from '../world-settings';
 import type { MotionProperties } from './motion-properties';
 import { MotionType } from './motion-type';
 import type { RigidBody } from './rigid-body';
@@ -94,7 +95,8 @@ function encapsulatePoint(sphere: { center: Vec3; radius: number }, point: Vec3)
 }
 
 /** update the sleep state of a body, returns true if the body can sleep, false if it cannot */
-export function updateSleepState(body: RigidBody, deltaTime: number, maxMovement: number, timeBeforeSleep: number): boolean {
+export function updateSleepState(body: RigidBody, sleeping: WorldSettings['sleeping'], deltaTime: number): boolean {
+    const maxMovement = sleeping.pointVelocitySleepThreshold * sleeping.timeBeforeSleep;
     const mp = body.motionProperties;
 
     // sensors and bodies with allowSleeping=false never sleep
@@ -120,7 +122,7 @@ export function updateSleepState(body: RigidBody, deltaTime: number, maxMovement
 
     // accumulate sleep time
     mp.sleepTestTimer += deltaTime;
-    return mp.sleepTestTimer >= timeBeforeSleep; // can sleep
+    return mp.sleepTestTimer >= sleeping.timeBeforeSleep; // can sleep
 }
 
 const _resetSleepTimer_points: [Vec3, Vec3, Vec3] = [vec3.create(), vec3.create(), vec3.create()];
