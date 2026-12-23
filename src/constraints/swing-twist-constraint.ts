@@ -179,11 +179,21 @@ function resetConstraint(constraint: SwingTwistConstraint): void {
     constraint._pooled = false;
     pointConstraintPart.deactivate(constraint.pointConstraintPart);
     swingTwistConstraintPart.deactivate(constraint.swingTwistConstraintPart);
-    for (const part of constraint.motorConstraintParts) {
-        angleConstraintPart.deactivate(part);
+    deactivateMotors(constraint);
+}
+
+function deactivateMotors(constraint: SwingTwistConstraint): void {
+    for (let i = 0; i < 3; i++) {
+        angleConstraintPart.deactivate(constraint.motorConstraintParts[i]);
     }
 }
 
+const _create_twistAxis1 = /* @__PURE__ */ vec3.create();
+const _create_twistAxis2 = /* @__PURE__ */ vec3.create();
+const _create_planeAxis1 = /* @__PURE__ */ vec3.create();
+const _create_planeAxis2 = /* @__PURE__ */ vec3.create();
+const _create_invQuatA = /* @__PURE__ */ quat.create();
+const _create_invQuatB = /* @__PURE__ */ quat.create();
 const _create_normalAxis1 = /* @__PURE__ */ vec3.create();
 const _create_normalAxis2 = /* @__PURE__ */ vec3.create();
 const _create_c_to_b1 = /* @__PURE__ */ mat3.create();
@@ -232,10 +242,10 @@ export function create(world: World, settings: SwingTwistConstraintSettings): Sw
     const bodyB = bodies.pool[constraint.bodyIndexB];
 
     // normalize axes
-    const twistAxis1 = vec3.create();
-    const twistAxis2 = vec3.create();
-    const planeAxis1 = vec3.create();
-    const planeAxis2 = vec3.create();
+    const twistAxis1 = _create_twistAxis1;
+    const twistAxis2 = _create_twistAxis2;
+    const planeAxis1 = _create_planeAxis1;
+    const planeAxis2 = _create_planeAxis2;
     vec3.normalize(twistAxis1, settings.twistAxis1);
     vec3.normalize(twistAxis2, settings.twistAxis2);
     vec3.normalize(planeAxis1, settings.planeAxis1);
@@ -279,8 +289,8 @@ export function create(world: World, settings: SwingTwistConstraintSettings): Sw
     const space = settings.space ?? ConstraintSpace.WORLD;
     if (space === ConstraintSpace.WORLD) {
         if (bodyA && !bodyA._pooled && bodyB && !bodyB._pooled) {
-            const invQuatA = quat.create();
-            const invQuatB = quat.create();
+            const invQuatA = _create_invQuatA;
+            const invQuatB = _create_invQuatB;
             quat.conjugate(invQuatA, bodyA.quaternion);
             quat.conjugate(invQuatB, bodyB.quaternion);
 
@@ -426,9 +436,7 @@ export function setSwingMotorState(constraint: SwingTwistConstraint, state: Moto
     if (constraint.swingMotorState !== state) {
         constraint.swingMotorState = state;
         // reset motor parts to avoid warm start issues
-        angleConstraintPart.deactivate(constraint.motorConstraintParts[0]);
-        angleConstraintPart.deactivate(constraint.motorConstraintParts[1]);
-        angleConstraintPart.deactivate(constraint.motorConstraintParts[2]);
+        deactivateMotors(constraint);
     }
 }
 
@@ -589,9 +597,7 @@ function setupVelocity(constraint: SwingTwistConstraint, bodies: Bodies, deltaTi
                     }
                 } else {
                     // disable friction - deactivate all motor parts
-                    for (let i = 0; i < 3; i++) {
-                        angleConstraintPart.deactivate(constraint.motorConstraintParts[i]);
-                    }
+                    deactivateMotors(constraint);
                 }
                 break;
 
@@ -712,9 +718,7 @@ function setupVelocity(constraint: SwingTwistConstraint, bodies: Bodies, deltaTi
         }
     } else {
         // disable all motors
-        for (const part of constraint.motorConstraintParts) {
-            angleConstraintPart.deactivate(part);
-        }
+        deactivateMotors(constraint);
     }
 }
 
@@ -725,8 +729,8 @@ function warmStartVelocity(constraint: SwingTwistConstraint, bodies: Bodies, war
     if (!bodyA || !bodyB || bodyA._pooled || bodyB._pooled) return;
 
     // warm start all constraint parts
-    for (const part of constraint.motorConstraintParts) {
-        angleConstraintPart.warmStart(part, bodyA, bodyB, warmStartImpulseRatio);
+    for (let i = 0; i < 3; i++) {
+        angleConstraintPart.warmStart(constraint.motorConstraintParts[i], bodyA, bodyB, warmStartImpulseRatio);
     }
     swingTwistConstraintPart.warmStart(constraint.swingTwistConstraintPart, bodyA, bodyB, warmStartImpulseRatio);
     pointConstraintPart.warmStart(constraint.pointConstraintPart, bodyA, bodyB, warmStartImpulseRatio);
@@ -839,9 +843,7 @@ function solvePosition(constraint: SwingTwistConstraint, bodies: Bodies, _deltaT
 }
 
 function resetWarmStart(constraint: SwingTwistConstraint): void {
-    for (const part of constraint.motorConstraintParts) {
-        angleConstraintPart.deactivate(part);
-    }
+    deactivateMotors(constraint);
     swingTwistConstraintPart.deactivate(constraint.swingTwistConstraintPart);
     pointConstraintPart.deactivate(constraint.pointConstraintPart);
 }

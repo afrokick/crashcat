@@ -1041,36 +1041,24 @@ function solveVelocity(constraint: SixDOFConstraint, bodies: Bodies, deltaTime: 
     if (constraint.rotationMotorActive) {
         for (let i = 0; i < 3; i++) {
             const axis = SixDOFAxis.ROTATION_X + i;
-            if (angleConstraintPart.isActive(constraint.motorRotationConstraintPart[i])) {
+            const part = constraint.motorRotationConstraintPart[i];
+            if (angleConstraintPart.isActive(part)) {
                 switch (constraint.motorState[axis]) {
-                    case MotorState.OFF: {
+                    case MotorState.OFF:
                         // apply friction only
-                        const maxLambda = constraint.maxFriction[axis] * deltaTime;
-                        impulse =
-                            angleConstraintPart.solveVelocityConstraint(
-                                constraint.motorRotationConstraintPart[i],
-                                bodyA,
-                                bodyB,
-                                constraint.rotationAxis[i],
-                                -maxLambda,
-                                maxLambda,
-                            ) || impulse;
+                        part.maxLambda = constraint.maxFriction[axis] * deltaTime;
+                        part.minLambda = -part.maxLambda;
                         break;
-                    }
                     case MotorState.VELOCITY:
                     case MotorState.POSITION:
                     case MotorState.POSITION_AND_VELOCITY:
-                        impulse =
-                            angleConstraintPart.solveVelocityConstraint(
-                                constraint.motorRotationConstraintPart[i],
-                                bodyA,
-                                bodyB,
-                                constraint.rotationAxis[i],
-                                deltaTime * constraint.motorSettings[axis].minTorqueLimit,
-                                deltaTime * constraint.motorSettings[axis].maxTorqueLimit,
-                            ) || impulse;
+                        part.minLambda = deltaTime * constraint.motorSettings[axis].minTorqueLimit;
+                        part.maxLambda = deltaTime * constraint.motorSettings[axis].maxTorqueLimit;
                         break;
                 }
+                impulse =
+                    angleConstraintPart.solveVelocityConstraintWithLimits(part, bodyA, bodyB, constraint.rotationAxis[i]) ||
+                    impulse;
             }
         }
     }

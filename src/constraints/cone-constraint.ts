@@ -377,15 +377,11 @@ function solveVelocity(constraint: ConeConstraint, bodies: Bodies, _deltaTime: n
     // solve angle constraint (cone limit)
     // lambda must be >= 0 (can only push bodies apart, not pull them together)
     let rot = false;
-    if (angleConstraintPart.isActive(constraint.angleConstraintPart)) {
-        rot = angleConstraintPart.solveVelocityConstraint(
-            constraint.angleConstraintPart,
-            bodyA,
-            bodyB,
-            constraint.worldSpaceRotationAxis,
-            0, // minLambda - can only push apart
-            Infinity, // maxLambda
-        );
+    const anglePart = constraint.angleConstraintPart;
+    if (angleConstraintPart.isActive(anglePart)) {
+        anglePart.minLambda = 0;
+        anglePart.maxLambda = Infinity;
+        rot = angleConstraintPart.solveVelocityConstraintWithLimits(anglePart, bodyA, bodyB, constraint.worldSpaceRotationAxis);
     }
 
     return pos || rot;

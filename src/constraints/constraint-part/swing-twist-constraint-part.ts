@@ -1,5 +1,5 @@
 import type { Quat, Vec3 } from 'math';
-import { mat4, quat, vec2, vec3 } from 'math';
+import { mat4, quat, vec3 } from 'math';
 import { STEP_STAMP_NONE } from '../../body/motion-properties';
 import type { RigidBody } from '../../body/rigid-body';
 import type { AngleConstraintPart } from './angle-constraint-part';
@@ -156,6 +156,27 @@ export function setLimits(
     swingZMinAngle: number,
     swingZMaxAngle: number,
 ): void {
+    _setLimits_angles[0] = twistMinAngle;
+    _setLimits_angles[1] = twistMaxAngle;
+    _setLimits_angles[2] = swingYMinAngle;
+    _setLimits_angles[3] = swingYMaxAngle;
+    _setLimits_angles[4] = swingZMinAngle;
+    _setLimits_angles[5] = swingZMaxAngle;
+    applyLimits(part);
+}
+
+/** the angles of setLimits for applyLimits, which is too large to be inlined: as arguments each would be a heap allocation */
+const _setLimits_angles = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
+
+/** the body of setLimits, with its angles in _setLimits_angles */
+function applyLimits(part: SwingTwistConstraintPart): void {
+    const twistMinAngle = _setLimits_angles[0];
+    const twistMaxAngle = _setLimits_angles[1];
+    const swingYMinAngle = _setLimits_angles[2];
+    const swingYMaxAngle = _setLimits_angles[3];
+    const swingZMinAngle = _setLimits_angles[4];
+    const swingZMaxAngle = _setLimits_angles[5];
+
     const lockedAngle = 0.5 * DEG_TO_RAD;
     const freeAngle = 179.5 * DEG_TO_RAD;
 
@@ -261,16 +282,21 @@ export function getSwingTwist(q: Quat, outSwing: Quat, outTwist: Quat): void {
 
     const s = Math.sqrt(w * w + x * x);
     if (s !== 0) {
-        quat.set(outTwist, x / s, 0, 0, w / s);
-        quat.set(outSwing, 0, (w * y - x * z) / s, (w * z + x * y) / s, s);
+        // written out, not quat.set: a fractional number passed to a call that is not inlined is a heap allocation
+        outTwist[0] = x / s;
+        outTwist[1] = 0;
+        outTwist[2] = 0;
+        outTwist[3] = w / s;
+        outSwing[0] = 0;
+        outSwing[1] = (w * y - x * z) / s;
+        outSwing[2] = (w * z + x * y) / s;
+        outSwing[3] = s;
     } else {
         // If both x and w are zero, this must be a 180 degree rotation around either y or z
         quat.identity(outTwist);
         quat.set(outSwing, x, y, z, w);
     }
 }
-
-const _clampSwingTwist_ellipseClosest = /* @__PURE__ */ vec2.create();
 
 /**
  * Clamp swing and twist quaternions against limits.
@@ -368,17 +394,7 @@ export function clampSwingTwist(part: SwingTwistConstraintPart, ioSwing: Quat, i
             if (a > 0 && b > 0) {
                 const ellipseValue = (y * y) / (a * a) + (z * z) / (b * b);
                 if (ellipseValue > 1) {
-                    // project to ellipse boundary
-                    getClosestPointOnEllipse(_clampSwingTwist_ellipseClosest, y, z, a, b);
-                    const newW = Math.sqrt(
-                        Math.max(
-                            0,
-                            1 -
-                                _clampSwingTwist_ellipseClosest[0] * _clampSwingTwist_ellipseClosest[0] -
-                                _clampSwingTwist_ellipseClosest[1] * _clampSwingTwist_ellipseClosest[1],
-                        ),
-                    );
-                    quat.set(ioSwing, 0, _clampSwingTwist_ellipseClosest[0], _clampSwingTwist_ellipseClosest[1], newW);
+                    projectToEllipse(part, ioSwing);
                     clampedAxis |=
                         ClampedAxis.SWING_Y_MIN | ClampedAxis.SWING_Y_MAX | ClampedAxis.SWING_Z_MIN | ClampedAxis.SWING_Z_MAX;
                 }
@@ -403,7 +419,10 @@ export function clampSwingTwist(part: SwingTwistConstraintPart, ioSwing: Quat, i
                 const newZ = cosY * sinZ;
                 const newW = cosY * cosZ;
                 const len = Math.sqrt(newY * newY + newZ * newZ + newW * newW);
-                quat.set(ioSwing, 0, newY / len, newZ / len, newW / len);
+                ioSwing[0] = 0;
+                ioSwing[1] = newY / len;
+                ioSwing[2] = newZ / len;
+                ioSwing[3] = newW / len;
                 clampedAxis |=
                     ClampedAxis.SWING_Y_MIN | ClampedAxis.SWING_Y_MAX | ClampedAxis.SWING_Z_MIN | ClampedAxis.SWING_Z_MAX;
             }
@@ -422,27 +441,20 @@ export function clampSwingTwist(part: SwingTwistConstraintPart, ioSwing: Quat, i
 }
 
 /**
- * Get the closest point on an ellipse to a given point.
- * Assumes the point is outside the ellipse.
+ * Move a swing outside the cone to the closest point on the cone's ellipse.
  *
  * Uses Newton-Raphson iteration on the Lagrange multiplier formulation.
  *
  * @see Rotation Joint Limits in Quaternion Space by Gino van den Bergen,
  *      section 10.1 in Game Engine Gems 3.
+ * @param part the constraint part with limits, both half angles above zero
+ * @param ioSwing swing quaternion (modified in place), y and z are the point
  */
-function getClosestPointOnEllipse(out: [number, number], px: number, py: number, a: number, b: number): void {
-    // handle degenerate cases
-    if (a <= 0) {
-        out[0] = 0;
-        out[1] = py >= 0 ? b : -b;
-        return;
-    }
-    if (b <= 0) {
-        out[0] = px >= 0 ? a : -a;
-        out[1] = 0;
-        return;
-    }
-
+function projectToEllipse(part: SwingTwistConstraintPart, ioSwing: Quat): void {
+    const px = ioSwing[1];
+    const py = ioSwing[2];
+    const a = part.sinSwingYHalfMaxAngle;
+    const b = part.sinSwingZHalfMaxAngle;
     const aSq = a * a;
     const bSq = b * b;
 
@@ -462,8 +474,12 @@ function getClosestPointOnEllipse(out: [number, number], px: number, py: number,
 
         // Check if g(t) is close enough to zero
         if (Math.abs(gt) < 1e-6) {
-            out[0] = (aSq * px) / tPlusASq;
-            out[1] = (bSq * py) / tPlusBSq;
+            const y = (aSq * px) / tPlusASq;
+            const z = (bSq * py) / tPlusBSq;
+            ioSwing[0] = 0;
+            ioSwing[1] = y;
+            ioSwing[2] = z;
+            ioSwing[3] = Math.sqrt(Math.max(0, 1 - y * y - z * z));
             return;
         }
 
@@ -730,6 +746,7 @@ export function solveVelocityConstraint(part: SwingTwistConstraintPart, bodyA: R
 const _pos_q_swing = /* @__PURE__ */ quat.create();
 const _pos_q_twist = /* @__PURE__ */ quat.create();
 const _pos_inv_initial = /* @__PURE__ */ quat.create();
+const _pos_temp = /* @__PURE__ */ quat.create();
 const _pos_rotA = /* @__PURE__ */ mat4.create();
 const _pos_rotB = /* @__PURE__ */ mat4.create();
 const _pos_rotation_part = rotationEulerConstraintPart.create();
@@ -761,7 +778,7 @@ export function solvePositionConstraint(
     // solve rotation violations
     if (clampedAxis !== 0) {
         // inv_initial_orientation = constraintToBody2 * (constraintToBody1 * q_swing * q_twist)^-1
-        const temp = quat.create();
+        const temp = _pos_temp;
         quat.multiply(temp, constraintToBody1, _pos_q_swing);
         quat.multiply(temp, temp, _pos_q_twist);
         quat.conjugate(temp, temp);
