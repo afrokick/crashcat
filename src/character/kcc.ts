@@ -1085,10 +1085,11 @@ const characterCastCollector = /* @__PURE__ */ (() => ({
         if (hit.status !== CastShapeStatus.COLLIDING) return;
 
         // only accept hits earlier than current best
-        if (hit.fraction >= this.earlyOutFraction) return;
+        const fraction = hit.fraction; // a listener that casts a shape overwrites the hit
+        if (fraction >= this.earlyOutFraction) return;
 
         // ignore collisions at fraction = 0 when asked: the already-penetrating contacts the collide collector handles
-        if (this.ignoreInitialOverlap && hit.fraction <= 0) return;
+        if (this.ignoreInitialOverlap && fraction <= 0) return;
 
         // ignore penetrations we're moving away from
         if (vec3.dot(hit.normal, this.displacement) >= 0) return;
@@ -1140,7 +1141,7 @@ const characterCastCollector = /* @__PURE__ */ (() => ({
 
         // distance for sweep hit
         contact.distance = -hit.penetrationDepth;
-        contact.fraction = hit.fraction;
+        contact.fraction = fraction;
 
         contact.bodyId = hit.bodyIdB;
         contact.subShapeId = hit.subShapeIdB;
@@ -1197,7 +1198,7 @@ const characterCastCollector = /* @__PURE__ */ (() => ({
         ) {
             copyCharacterContact(this.outContact, contact);
             this.hasHit = true;
-            this.earlyOutFraction = hit.fraction;
+            this.earlyOutFraction = fraction;
         }
         // otherwise: contact is NOT accepted
     },

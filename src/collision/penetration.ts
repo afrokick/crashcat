@@ -1,7 +1,7 @@
 import { degreesToRadians, type Mat4, type Vec3, vec3 } from 'math';
 import type { CollideShapeSettings } from './collide-shape-vs-shape';
 import * as hull from './epa-convex-hull-builder';
-import { createGjkClosestPoints, type GjkCastShapeResult, gjkCastShape, gjkClosestPoints } from './gjk';
+import { createGjkClosestPoints, type GjkCastShapeResult, gjkCastShapeWithLimits, gjkClosestPoints } from './gjk';
 import { copySimplex, type Simplex } from './simplex';
 import type { Support } from './support';
 
@@ -726,18 +726,45 @@ export function penetrationCastShape(
     maxLambda: number,
     returnDeepestPoint: boolean,
 ): void {
-    // first determine if there's a collision at all
-    gjkCastShape(
+    _castShape_limits[0] = collisionTolerance;
+    _castShape_limits[1] = convexRadiusA;
+    _castShape_limits[2] = convexRadiusB;
+    _castShape_limits[3] = maxLambda;
+    _castShape_limits[4] = penetrationTolerance;
+    penetrationCastShapeWithLimits(
         out,
         transformAtoB,
         shapeASupport,
         shapeBSupport,
         displacement,
-        collisionTolerance,
-        convexRadiusA,
-        convexRadiusB,
-        maxLambda,
+        _castShape_limits,
+        returnDeepestPoint,
     );
+}
+
+const _castShape_limits: number[] = [0.5, 0.5, 0.5, 0.5, 0.5];
+
+/**
+ * {@link penetrationCastShape} with its numbers in a list: collision tolerance, convex radius of A, convex radius of B, max
+ * lambda and penetration tolerance. it is too large to be inlined, and v8 allocates a heap number for each fractional
+ * argument of such a call
+ */
+export function penetrationCastShapeWithLimits(
+    out: GjkCastShapeResult,
+    transformAtoB: Mat4,
+    shapeASupport: Support,
+    shapeBSupport: Support,
+    displacement: Vec3,
+    limits: number[],
+    returnDeepestPoint: boolean,
+): void {
+    const collisionTolerance = limits[0];
+    const convexRadiusA = limits[1];
+    const convexRadiusB = limits[2];
+    const penetrationTolerance = limits[4];
+
+    // first determine if there's a collision at all
+    gjkCastShapeWithLimits(out, transformAtoB, shapeASupport, shapeBSupport, displacement, limits);
 
     if (!out.hit) {
         return;
