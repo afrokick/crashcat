@@ -6,7 +6,7 @@ import type { CollideShapeCollector, CollideShapeSettings } from './collide-shap
 
 /**
  * Where two shapes stand, as one flat list of numbers, 12 for shape a and then 12 for shape b:
- * sub shape id, sub shape id bits, position xyz, quaternion xyzw, scale xyz.
+ * sub shape id, sub shape id bits, position xyz, quaternion xyzw, scale xyz. A shape cast adds the displacement xyz of shape a.
  *
  * A {@link CollideShapeVsShapeFn} takes these as arguments. The handlers are called through a dispatch table, so v8 never
  * inlines them, and every fractional number passed to a call that is not inlined is a heap allocation: over twenty for
@@ -19,6 +19,9 @@ export type Placements = number[];
 
 /** index of shape b's numbers in a placements list */
 export const PLACEMENT_B = 12;
+
+/** index of a shape cast's displacement in a placements list */
+export const PLACEMENT_DISPLACEMENT = 24;
 
 /** the collide handler's form that takes the placements as a list */
 export type PlacedCollideFn = (
@@ -33,6 +36,7 @@ export type PlacedCollideFn = (
 export const placements: Placements = [
     0, 0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1, 1, 1,
     0, 0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1, 1, 1,
+    0.5, 0.5, 0.5,
 ];
 
 /** the placed form of each handler that has one, by the form that is registered in the dispatch table */

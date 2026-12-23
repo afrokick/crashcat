@@ -1,19 +1,21 @@
 import { mat4, type Quat, quat, type Vec3, vec3 } from 'math';
 import { box3 } from 'math/shapes';
 import type { RigidBody } from './body/rigid-body';
-import { EMPTY_SUB_SHAPE_ID } from './body/sub-shape';
 import * as broadphase from './broadphase/broadphase';
 import { SHAPE_CASTS, warnWithoutCasts } from './build-flags';
 import { FLT_MIN } from './collision/cast-utils';
 import { collidePlacedWithInternalEdgeRemoval } from './collision/internal-edge-removing-collector';
-import type { CastRayCollector, CastRaySettings, CollidePointCollector, CollidePointSettings } from './collision/narrowphase';
-import {
-    type CastShapeCollector,
-    type CastShapeSettings,
-    type CollideShapeCollector,
-    type CollideShapeSettings,
-    castShapeVsShape,
+import type {
+    CastRayCollector,
+    CastRaySettings,
+    CastShapeCollector,
+    CastShapeSettings,
+    CollidePointCollector,
+    CollidePointSettings,
+    CollideShapeCollector,
+    CollideShapeSettings,
 } from './collision/narrowphase';
+import { castPlaced } from './collision/placed-cast';
 import { collidePlaced, placeShapeAndBody } from './collision/placed-collide';
 import { castPlacedRay, collidePlacedPoint, PLACED_RAY_LENGTH, placePoint, placeRay } from './collision/placed-query';
 import type { Filter } from './filter';
@@ -111,39 +113,7 @@ const CastShapeBodyVisitor = {
 
         collector.bodyIdB = body.id;
 
-        castShapeVsShape(
-            collector,
-            settings,
-            shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            position[0],
-            position[1],
-            position[2],
-            quaternion[0],
-            quaternion[1],
-            quaternion[2],
-            quaternion[3],
-            scale[0],
-            scale[1],
-            scale[2],
-            displacement[0],
-            displacement[1],
-            displacement[2],
-            body.shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            body.position[0],
-            body.position[1],
-            body.position[2],
-            body.quaternion[0],
-            body.quaternion[1],
-            body.quaternion[2],
-            body.quaternion[3],
-            1,
-            1,
-            1,
-        );
+        castPlaced(collector, settings, shape, body.shape, displacement, placeShapeAndBody(position, quaternion, scale, body));
 
         this.shouldExit = collector.shouldEarlyOut();
         // positive early-out fraction so castAABB can prune nodes past the closest impact so far; floored

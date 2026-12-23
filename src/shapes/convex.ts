@@ -24,12 +24,20 @@ import {
     stepSupportsEPA,
     stepSupportsGJK,
 } from '../collision/penetration';
+import { placedCastFn, readDisplacement } from '../collision/placed-cast';
 import { PLACEMENT_B, type Placements, placedCollideFn, readPlacement } from '../collision/placed-collide';
 import { localPoint, localRay, type PlacedQuery, placedCastRayFn, placedCollidePointFn } from '../collision/placed-query';
 import * as simplex from '../collision/simplex';
 import { createSupport, SupportFunctionMode, setPointSupport } from '../collision/support';
 import { assert } from '../utils/assert';
-import type { CastRayVsShapeFn, CollidePointVsShapeFn, CollideShapeVsShapeFn, ConvexShape, Shape } from './shapes';
+import type {
+    CastRayVsShapeFn,
+    CastShapeVsShapeFn,
+    CollidePointVsShapeFn,
+    CollideShapeVsShapeFn,
+    ConvexShape,
+    Shape,
+} from './shapes';
 import { getShapeSupportingFace, setShapeSupport } from './shapes';
 
 /** a convex shape is a single leaf with a single material */
@@ -530,46 +538,18 @@ const _castConvex_invBtoWorld = /* @__PURE__  */ mat4.create();
 
 const _castConvex_castShapeHit = /* @__PURE__ */ createCastShapeHit();
 
-export function castConvexVsConvex(
+function castConvexVsConvexPlaced(
     collector: CastShapeCollector,
     settings: CastShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    _subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
-    dispAX: number,
-    dispAY: number,
-    dispAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    _subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    p: Placements,
 ): void {
-    vec3.set(_castConvex_posA, posAX, posAY, posAZ);
-    quat.set(_castConvex_quatA, quatAX, quatAY, quatAZ, quatAW);
-    vec3.set(_castConvex_scaleA, scaleAX, scaleAY, scaleAZ);
-    vec3.set(_castConvex_displacementA, dispAX, dispAY, dispAZ);
-    vec3.set(_castConvex_posB, posBX, posBY, posBZ);
-    quat.set(_castConvex_quatB, quatBX, quatBY, quatBZ, quatBW);
-    vec3.set(_castConvex_scaleB, scaleBX, scaleBY, scaleBZ);
+    const subShapeIdA = p[0];
+    const subShapeIdB = p[PLACEMENT_B];
+    readPlacement(_castConvex_posA, _castConvex_quatA, _castConvex_scaleA, p, 0);
+    readPlacement(_castConvex_posB, _castConvex_quatB, _castConvex_scaleB, p, PLACEMENT_B);
+    readDisplacement(_castConvex_displacementA, p);
 
     // compute inverse of B's quaternion for transforming displacement
     quat.conjugate(_castConvex_inverseQuaternionB, _castConvex_quatB);
@@ -603,6 +583,8 @@ export function castConvexVsConvex(
         targetTransform,
     );
 }
+
+export const castConvexVsConvex: CastShapeVsShapeFn = /* @__PURE__ */ placedCastFn(castConvexVsConvexPlaced);
 
 export function castConvexVsConvexLocal(
     collector: CastShapeCollector,
