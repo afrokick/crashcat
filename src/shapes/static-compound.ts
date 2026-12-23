@@ -157,7 +157,7 @@ export function update(shape: StaticCompoundShape): void {
 }
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<StaticCompoundShape>({
+    /* @__PURE__ */ defineShape<StaticCompoundShape>({
         type: ShapeType.STATIC_COMPOUND,
         computeMassProperties,
         getSurfaceNormal,

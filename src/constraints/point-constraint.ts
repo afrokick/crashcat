@@ -268,7 +268,7 @@ export function getTotalLambda(constraint: PointConstraint): Vec3 {
 
 /** the constraint definition for point constraint */
 export const def = /* @__PURE__ */ (() =>
-    defineConstraint<PointConstraint>({
+    /* @__PURE__ */ defineConstraint<PointConstraint>({
         type: ConstraintType.POINT,
         setupVelocity,
         warmStartVelocity,

@@ -159,7 +159,7 @@ const _getSupportingFace_b = /* @__PURE__ */ vec3.create();
 const _getSupportingFace_c = /* @__PURE__ */ vec3.create();
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<TriangleMeshShape>({
+    /* @__PURE__ */ defineShape<TriangleMeshShape>({
         type: ShapeType.TRIANGLE_MESH,
         computeMassProperties,
         getSurfaceNormal,

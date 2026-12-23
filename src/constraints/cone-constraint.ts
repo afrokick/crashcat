@@ -450,7 +450,7 @@ export function getTotalLambdaRotation(constraint: ConeConstraint): number {
 
 /** the constraint definition for cone constraint */
 export const def = /* @__PURE__ */ (() =>
-    defineConstraint<ConeConstraint>({
+    /* @__PURE__ */ defineConstraint<ConeConstraint>({
         type: ConstraintType.CONE,
         setupVelocity,
         warmStartVelocity,

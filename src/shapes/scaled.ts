@@ -104,7 +104,7 @@ export function update(shape: ScaledShape): void {
 const _childMassProperties = /* @__PURE__ */ massProperties.create();
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<ScaledShape>({
+    /* @__PURE__ */ defineShape<ScaledShape>({
         type: ShapeType.SCALED,
         computeMassProperties,
         getSurfaceNormal,

@@ -1380,7 +1380,7 @@ export function setLimitedAxis(constraint: SixDOFConstraint, axis: number, min: 
 
 /** the constraint definition for six-dof constraint */
 export const def = /* @__PURE__ */ (() =>
-    defineConstraint<SixDOFConstraint>({
+    /* @__PURE__ */ defineConstraint<SixDOFConstraint>({
         type: ConstraintType.SIX_DOF,
         setupVelocity,
         warmStartVelocity,

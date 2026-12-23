@@ -110,7 +110,7 @@ export function update(shape: CapsuleShape): void {
 /* shape def */
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<CapsuleShape>({
+    /* @__PURE__ */ defineShape<CapsuleShape>({
         type: ShapeType.CAPSULE,
         convex: { setSupport: setCapsuleSupport },
         computeMassProperties,

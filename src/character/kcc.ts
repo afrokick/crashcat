@@ -3646,10 +3646,7 @@ const _walkStairs_finalPosition = /* @__PURE__ */ vec3.create();
 const _walkStairs_surfaceNormal = /* @__PURE__ */ vec3.create();
 const _walkStairs_direction = /* @__PURE__ */ vec3.create();
 const _walkStairs_stepForwardNormalized = /* @__PURE__ */ vec3.create();
-const _walkStairs_steepSlopeNormalsPool: Vec3[] = [];
-for (let i = 0; i < 16; i++) {
-    _walkStairs_steepSlopeNormalsPool.push(vec3.create());
-}
+const _walkStairs_steepSlopeNormalsPool: Vec3[] = /* @__PURE__ */ Array.from({ length: 16 }, () => vec3.create());
 let _walkStairs_steepSlopeNormalsCount = 0;
 
 /**

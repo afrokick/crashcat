@@ -88,7 +88,7 @@ function computeOffsetCenterOfMassCenterOfMass(out: Vec3, shape: OffsetCenterOfM
 const _childMassProperties = /* @__PURE__ */ massProperties.create();
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<OffsetCenterOfMassShape>({
+    /* @__PURE__ */ defineShape<OffsetCenterOfMassShape>({
         type: ShapeType.OFFSET_CENTER_OF_MASS,
 
         computeMassProperties,

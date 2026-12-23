@@ -825,7 +825,7 @@ function resetWarmStart(constraint: HingeConstraint): void {
 
 /** the constraint definition for hinge constraint */
 export const def = /* @__PURE__ */ (() =>
-    defineConstraint<HingeConstraint>({
+    /* @__PURE__ */ defineConstraint<HingeConstraint>({
         type: ConstraintType.HINGE,
         setupVelocity,
         warmStartVelocity,

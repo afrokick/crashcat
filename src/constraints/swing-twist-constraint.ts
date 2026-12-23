@@ -879,7 +879,7 @@ export function getTotalLambdaMotor(out: Vec3, constraint: SwingTwistConstraint)
 
 /** the constraint definition for swing-twist constraint */
 export const def = /* @__PURE__ */ (() =>
-    defineConstraint<SwingTwistConstraint>({
+    /* @__PURE__ */ defineConstraint<SwingTwistConstraint>({
         type: ConstraintType.SWING_TWIST,
         setupVelocity,
         warmStartVelocity,

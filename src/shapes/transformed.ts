@@ -131,7 +131,7 @@ const _subShapeTransformedShape_position = /* @__PURE__ */ vec3.create();
 const _innerScale = /* @__PURE__ */ vec3.create();
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<TransformedShape>({
+    /* @__PURE__ */ defineShape<TransformedShape>({
         type: ShapeType.TRANSFORMED,
         computeMassProperties,
         getSurfaceNormal,
