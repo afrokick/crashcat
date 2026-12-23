@@ -91,6 +91,7 @@ export type { ContactManifold } from './manifold';
 export { getWorldSpaceContactPointOnA, getWorldSpaceContactPointOnB } from './manifold/manifold';
 export type { Pairs } from './pairs';
 export * as pairs from './pairs';
+export { castShapeVsShape, setCastShapeFn } from './public-casts';
 export * from './query';
 export * from './register';
 export * from './register-all';

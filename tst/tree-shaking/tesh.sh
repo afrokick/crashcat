@@ -62,6 +62,27 @@ refute "_walkStairs_steepSlopeNormalsPool" "the character controller left its sc
 require "setBoxSupport"
 require "setSphereSupport"
 
+# with the build flags off, a step with a box and a mesh must leave shape casts and the sphere handlers behind
+npx rolldown -c flags.config.mjs
+for name in updateWorld collideConvexVsConvexPlaced; do
+    if ! grep -q "function $name(" dist/flags.js; then
+        echo "FAIL: '$name' is missing from the bundle — the entry steps a world with a box and needs it"
+        fail=1
+    fi
+done
+for name in findCCDContacts onCCDContactAdded gjkCastShape castConvexVsConvex reversedCastShapeVsShape \
+    castSphereVsTriangleMesh collideSphereVsTriangleMeshPlaced; do
+    if ! grep -q "function $name(" ../../dist/*.js; then
+        echo "FAIL: '$name' is not in the build at all — the check is stale"
+        fail=1
+    elif grep -q "function $name(" dist/flags.js; then
+        echo "FAIL: found '$name' in the bundle — a build flag no longer removes it"
+        fail=1
+    else
+        echo "ok: '$name' removed by the build flags"
+    fi
+done
+
 if [ "$fail" -ne 0 ]; then
     echo "tree shaking check failed"
     exit 1

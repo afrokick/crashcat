@@ -9,6 +9,7 @@ import * as rigidBodyStep from './body/rigid-body-step';
 import { EMPTY_SUB_SHAPE_ID } from './body/sub-shape';
 import type { BodyVisitor } from './broadphase/body-visitor';
 import * as broadphase from './broadphase/broadphase';
+import { SHAPE_CASTS, warnWithoutCasts } from './build-flags';
 import * as ccd from './ccd';
 import { rayHitsBox3 } from './collision/cast-utils';
 import { collidePlacedWithInternalEdgeRemoval } from './collision/internal-edge-removing-collector';
@@ -253,14 +254,16 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
     // and the CCD pipeline handles position integration.
     velocityIntegrationUpdate(world, timeStep);
 
-    /* find CCD contacts for bodies with LINEAR_CAST motion quality */
-    findCCDContacts(world, timeStep, listener);
+    if (SHAPE_CASTS) {
+        /* find CCD contacts for bodies with LINEAR_CAST motion quality */
+        findCCDContacts(world, timeStep, listener);
 
-    /* sort CCD bodies by time of impact */
-    sortCCDBodies(world.ccd);
+        /* sort CCD bodies by time of impact */
+        sortCCDBodies(world.ccd);
 
-    /* resolve CCD contacts (move bodies to collision points) */
-    resolveCCDContacts(world);
+        /* resolve CCD contacts (move bodies to collision points) */
+        resolveCCDContacts(world);
+    }
 
     /* solve position constraints, per island */
     for (let islandIndex = 0; islandIndex < worldIslands.length; islandIndex++) {
@@ -1106,7 +1109,11 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
         // kinematic bodies cannot be stopped by collisions (infinite mass), so ccd is meaningless for them
         const useCCD = mp.motionQuality === MotionQuality.LINEAR_CAST && body.motionType === MotionType.DYNAMIC && !body.sensor;
 
-        if (useCCD) {
+        if (!SHAPE_CASTS && useCCD) {
+            warnWithoutCasts('a body with MotionQuality.LINEAR_CAST moves as a DISCRETE one and can pass through thin walls');
+        }
+
+        if (SHAPE_CASTS && useCCD) {
             const innerRadius = getShapeInnerRadius(body.shape);
             const threshold = world.settings.ccd.linearCastThreshold * innerRadius;
             const displacementLenSq = vec3.squaredLength(displacement);
