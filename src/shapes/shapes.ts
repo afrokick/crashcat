@@ -3,6 +3,7 @@ import { mat4, type Quat, type Vec3, vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import type { MassProperties } from '../body/mass-properties';
 import { EMPTY_SUB_SHAPE_ID, type SubShapeId } from '../body/sub-shape';
+import { SHAPE_CASTS } from '../build-flags';
 import type { CastRayCollector, CastRaySettings } from '../collision/cast-ray-vs-shape';
 import type { CastShapeCollector, CastShapeSettings } from '../collision/cast-shape-vs-shape';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
@@ -269,6 +270,12 @@ type OptionalShapeDef = 'computeMassProperties' | 'convex' | 'getInnerRadius' | 
 export type ShapeDefOptions<S extends ShapeBase> = Omit<ShapeDef<S>, OptionalShapeDef> &
     Partial<Pick<ShapeDef<S>, OptionalShapeDef>>;
 
+/**
+ * define a shape def - ensures consistent shape.
+ *
+ * a module-level def marks this call as pure as well as the function around it: some bundlers inline that function before
+ * they shake the tree, and a call without its own mark would then keep the def and everything it refers to
+ */
 export function defineShape<S extends ShapeBase>(shapeDef: ShapeDefOptions<S>): ShapeDef<S> {
     const computeMassProperties =
         shapeDef.computeMassProperties ??
@@ -435,6 +442,7 @@ export function setCollideShapeFn(typeA: ShapeType, typeB: ShapeType, fn: Collid
  * @param fn cast handler function
  */
 export function setCastShapeFn(typeA: ShapeType, typeB: ShapeType, fn: CastShapeVsShapeFn): void {
+    if (!SHAPE_CASTS) return;
     if (!collisionDispatch.castFns.has(typeA)) {
         collisionDispatch.castFns.set(typeA, new Map());
     }
@@ -477,6 +485,8 @@ const _supportingFaceResult = /* @__PURE__ */ createSupportingFaceResult();
 
 /**
  * Computes the supporting face, takes a local-space direction and returns face vertices in world space.
+ * A handler that has reached a convex leaf passes the empty id: the leaf has no sub shapes to look up, and its own id is
+ * for v8 a heap allocation per call.
  * @param out output face with vertices in world space
  * @param shape shape to query
  * @param subShapeId sub-shape ID

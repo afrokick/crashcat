@@ -228,7 +228,6 @@ const _epa_hullState = /* @__PURE__ */ (() => {
     state.positions = _epa_supportPoints.y.values;
     return state;
 })();
-const _epa_bestDistSq = { value: -1 };
 
 // rotation matrix constants for 120° rotation
 const COS_120_DEG = /* @__PURE__ */ Math.cos(degreesToRadians(120));
@@ -396,9 +395,7 @@ function stepEPA(
 
     // add remaining points to hull
     for (let i = 3; i < supportPoints.y.size; i++) {
-        const distSq = _epa_bestDistSq;
-        distSq.value = -1;
-        const t = hull.findFacingTriangle(hullState, supportPoints.y.values, i * 3, distSq);
+        const t = hull.findFacingTriangle(hullState, supportPoints.y.values, i * 3);
         if (t !== -1) {
             if (!hull.addPoint(hullState, t, i)) {
                 out.status = PenetrationDepthStatus.NOT_COLLIDING;

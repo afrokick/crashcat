@@ -3,19 +3,19 @@ import { box3 } from 'math/shapes';
 import type { RigidBody } from './body/rigid-body';
 import { EMPTY_SUB_SHAPE_ID } from './body/sub-shape';
 import * as broadphase from './broadphase/broadphase';
+import { SHAPE_CASTS, warnWithoutCasts } from './build-flags';
 import { FLT_MIN } from './collision/cast-utils';
+import { collidePlacedWithInternalEdgeRemoval } from './collision/internal-edge-removing-collector';
 import type { CastRayCollector, CastRaySettings, CollidePointCollector, CollidePointSettings } from './collision/narrowphase';
 import {
     type CastShapeCollector,
     type CastShapeSettings,
     type CollideShapeCollector,
     type CollideShapeSettings,
-    castRayVsBody,
     castShapeVsShape,
-    collidePointVsShape,
-    collideShapeVsShape,
-    collideShapeVsShapeWithInternalEdgeRemoval,
 } from './collision/narrowphase';
+import { collidePlaced, placeShapeAndBody } from './collision/placed-collide';
+import { castPlacedRay, collidePlacedPoint, PLACED_RAY_LENGTH, placePoint, placeRay } from './collision/placed-query';
 import type { Filter } from './filter';
 import type { Shape } from './shapes/shapes';
 import type { World } from './world';
@@ -31,11 +31,13 @@ const CastRayBodyVisitor = {
     visit(body: RigidBody) {
         if (this.shouldExit) return;
 
-        const { collector, settings, origin, direction, maxDistance } = this;
+        const { collector, settings, origin, direction } = this;
 
         collector.bodyIdB = body.id;
 
-        castRayVsBody(collector, settings, origin, direction, maxDistance, body);
+        const ray = placeRay(body, origin, direction);
+        ray[PLACED_RAY_LENGTH] = this.maxDistance;
+        castPlacedRay(collector, settings, body.shape, ray);
 
         this.shouldExit = collector.shouldEarlyOut();
         // surface the collector's shrinking early-out fraction so the broadphase can prune nodes
@@ -61,6 +63,10 @@ const CastRayBodyVisitor = {
     },
 };
 
+// a callback of a cast may start another, which must leave the visitor of the first alone: one for every depth of nesting
+const _castRay_visitors = [CastRayBodyVisitor];
+let _castRay_depth = 0;
+
 export function castRay(
     world: World,
     collector: CastRayCollector,
@@ -70,11 +76,19 @@ export function castRay(
     length: number,
     filter: Filter,
 ): void {
-    CastRayBodyVisitor.set(collector, settings, origin, direction, length);
+    if (_castRay_depth === _castRay_visitors.length) {
+        _castRay_visitors.push({ ...CastRayBodyVisitor, shouldExit: false, origin: vec3.create(), direction: vec3.create() });
+    }
+    const visitor = _castRay_visitors[_castRay_depth];
+    visitor.set(collector, settings, origin, direction, length);
 
-    broadphase.castRay(world, origin, direction, length, filter, CastRayBodyVisitor);
-
-    CastRayBodyVisitor.reset();
+    _castRay_depth++;
+    try {
+        broadphase.castRay(world, origin, direction, length, filter, visitor);
+    } finally {
+        _castRay_depth--;
+        visitor.reset();
+    }
 }
 
 const _castShape_aabb = /* @__PURE__ */ box3.create();
@@ -171,6 +185,9 @@ const CastShapeBodyVisitor = {
     },
 };
 
+const _castShape_visitors = [CastShapeBodyVisitor];
+let _castShape_depth = 0;
+
 export function castShape(
     world: World,
     collector: CastShapeCollector,
@@ -182,17 +199,39 @@ export function castShape(
     displacement: Vec3,
     filter: Filter,
 ): void {
+    if (!SHAPE_CASTS) {
+        warnWithoutCasts(
+            'castShape finds nothing. The character controller needs it for stairs, for sticking to the floor and at speed',
+        );
+        return;
+    }
+
     const aabb = box3.copy(_castShape_aabb, shape.aabb);
     const mat = mat4.fromRotationTranslationScale(_castShape_mat4, quaternion, position, scale);
     box3.transformMat4(aabb, aabb, mat);
     // grown by the extra convex radius the shape is cast with
     box3.expandByMargin(aabb, aabb, settings.extraConvexRadius);
 
-    CastShapeBodyVisitor.set(collector, settings, shape, position, quaternion, scale, displacement);
+    if (_castShape_depth === _castShape_visitors.length) {
+        _castShape_visitors.push({
+            ...CastShapeBodyVisitor,
+            shouldExit: false,
+            position: vec3.create(),
+            quaternion: quat.create(),
+            scale: vec3.create(),
+            displacement: vec3.create(),
+        });
+    }
+    const visitor = _castShape_visitors[_castShape_depth];
+    visitor.set(collector, settings, shape, position, quaternion, scale, displacement);
 
-    broadphase.castAABB(world, aabb, displacement, filter, CastShapeBodyVisitor);
-
-    CastShapeBodyVisitor.reset();
+    _castShape_depth++;
+    try {
+        broadphase.castAABB(world, aabb, displacement, filter, visitor);
+    } finally {
+        _castShape_depth--;
+        visitor.reset();
+    }
 }
 
 const _collideShape_aabb = /* @__PURE__ */ box3.create();
@@ -213,36 +252,7 @@ const CollideShapeBodyVisitor = {
 
         collector.bodyIdB = body.id;
 
-        collideShapeVsShape(
-            collector,
-            settings,
-            shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            position[0],
-            position[1],
-            position[2],
-            quaternion[0],
-            quaternion[1],
-            quaternion[2],
-            quaternion[3],
-            scale[0],
-            scale[1],
-            scale[2],
-            body.shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            body.position[0],
-            body.position[1],
-            body.position[2],
-            body.quaternion[0],
-            body.quaternion[1],
-            body.quaternion[2],
-            body.quaternion[3],
-            1,
-            1,
-            1,
-        );
+        collidePlaced(collector, settings, shape, body.shape, placeShapeAndBody(position, quaternion, scale, body));
 
         this.shouldExit = collector.shouldEarlyOut();
     },
@@ -314,35 +324,12 @@ const CollideShapeWithInternalEdgeRemovalBodyVisitor = {
 
         collector.bodyIdB = body.id;
 
-        collideShapeVsShapeWithInternalEdgeRemoval(
+        collidePlacedWithInternalEdgeRemoval(
             collector,
             settings,
             shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            position[0],
-            position[1],
-            position[2],
-            quaternion[0],
-            quaternion[1],
-            quaternion[2],
-            quaternion[3],
-            scale[0],
-            scale[1],
-            scale[2],
             body.shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            body.position[0],
-            body.position[1],
-            body.position[2],
-            body.quaternion[0],
-            body.quaternion[1],
-            body.quaternion[2],
-            body.quaternion[3],
-            1,
-            1,
-            1,
+            placeShapeAndBody(position, quaternion, scale, body),
         );
 
         this.shouldExit = collector.shouldEarlyOut();
@@ -423,26 +410,7 @@ const CollidePointBodyVisitor = {
 
         collector.bodyIdB = body.id;
 
-        collidePointVsShape(
-            collector,
-            settings,
-            point[0],
-            point[1],
-            point[2],
-            body.shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            body.position[0],
-            body.position[1],
-            body.position[2],
-            body.quaternion[0],
-            body.quaternion[1],
-            body.quaternion[2],
-            body.quaternion[3],
-            1,
-            1,
-            1,
-        );
+        collidePlacedPoint(collector, settings, body.shape, placePoint(body, point));
 
         this.shouldExit = collector.shouldEarlyOut();
     },

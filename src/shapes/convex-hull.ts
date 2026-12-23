@@ -538,7 +538,7 @@ export function create(o: ConvexHullShapeSettings): ConvexHullShape {
 /* shape def */
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<ConvexHullShape>({
+    /* @__PURE__ */ defineShape<ConvexHullShape>({
         type: ShapeType.CONVEX_HULL,
         convex: { setSupport: setHullSupport },
         computeMassProperties,

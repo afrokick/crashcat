@@ -116,7 +116,7 @@ export function update(shape: CylinderShape): void {
 /* shape def */
 
 export const def = /* @__PURE__ */ (() =>
-    defineShape<CylinderShape>({
+    /* @__PURE__ */ defineShape<CylinderShape>({
         type: ShapeType.CYLINDER,
         convex: { setSupport: setCylinderSupport },
         computeMassProperties,

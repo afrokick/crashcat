@@ -25,10 +25,11 @@ import {
     stepSupportsGJK,
 } from '../collision/penetration';
 import { PLACEMENT_B, type Placements, placedCollideFn, readPlacement } from '../collision/placed-collide';
+import { localPoint, localRay, type PlacedQuery, placedCastRayFn, placedCollidePointFn } from '../collision/placed-query';
 import * as simplex from '../collision/simplex';
 import { createSupport, SupportFunctionMode, setPointSupport } from '../collision/support';
 import { assert } from '../utils/assert';
-import type { CollideShapeVsShapeFn, ConvexShape, Shape } from './shapes';
+import type { CastRayVsShapeFn, CollidePointVsShapeFn, CollideShapeVsShapeFn, ConvexShape, Shape } from './shapes';
 import { getShapeSupportingFace, setShapeSupport } from './shapes';
 
 /** a convex shape is a single leaf with a single material */
@@ -41,61 +42,25 @@ export function getConvexMaterial(shape: ConvexShape, subShapeId: SubShapeId): n
 
 const _castRayVsConvex_support = /* @__PURE__ */ createSupport();
 const _castRayVsConvex_hit = /* @__PURE__ */ createCastRayHit();
-const _castRayVsConvex_pos = /* @__PURE__ */ vec3.create();
-const _castRayVsConvex_quat = /* @__PURE__ */ quat.create();
 const _castRayVsConvex_scale = /* @__PURE__ */ vec3.create();
 const _castRayVsConvex_rayOriginLocal = /* @__PURE__ */ vec3.create();
 const _castRayVsConvex_rayDirectionLocal = /* @__PURE__ */ vec3.create();
 const _castRayVsConvex_invertedRayOrigin = /* @__PURE__ */ vec3.create();
 const _castRayVsConvex_invertedRayDirection = /* @__PURE__ */ vec3.create();
-const _castRayVsConvex_invQuat = /* @__PURE__ */ quat.create();
 const _castRayVsConvex_gjkResult = /* @__PURE__ */ createGjkCastRayResult();
 
-/** cast ray implementation for convex shapes */
-export function castRayVsConvex(
-    collector: CastRayCollector,
-    settings: CastRaySettings,
-    originX: number,
-    originY: number,
-    originZ: number,
-    directionX: number,
-    directionY: number,
-    directionZ: number,
-    length: number,
-    shape: Shape,
-    subShapeId: number,
-    _subShapeIdBits: number,
-    posX: number,
-    posY: number,
-    posZ: number,
-    quatX: number,
-    quatY: number,
-    quatZ: number,
-    quatW: number,
-    scaleX: number,
-    scaleY: number,
-    scaleZ: number,
-): void {
-    vec3.set(_castRayVsConvex_pos, posX, posY, posZ);
-    quat.set(_castRayVsConvex_quat, quatX, quatY, quatZ, quatW);
-    vec3.set(_castRayVsConvex_scale, scaleX, scaleY, scaleZ);
+function castRayVsConvexPlaced(collector: CastRayCollector, settings: CastRaySettings, shape: Shape, ray: PlacedQuery): void {
+    const subShapeId = ray[0];
+    const length = ray[18];
+
+    _castRayVsConvex_scale[0] = ray[9];
+    _castRayVsConvex_scale[1] = ray[10];
+    _castRayVsConvex_scale[2] = ray[11];
 
     setShapeSupport(_castRayVsConvex_support, shape, SupportFunctionMode.INCLUDE_CONVEX_RADIUS, _castRayVsConvex_scale);
 
     // transform ray from world space to shape local space
-    // first, compute inverse quaternion
-    quat.conjugate(_castRayVsConvex_invQuat, _castRayVsConvex_quat);
-
-    // set ray origin from parameters
-    vec3.set(_castRayVsConvex_rayOriginLocal, originX, originY, originZ);
-    // transform ray origin: (origin - position) rotated by inverse quaternion
-    vec3.subtract(_castRayVsConvex_rayOriginLocal, _castRayVsConvex_rayOriginLocal, _castRayVsConvex_pos);
-    vec3.transformQuat(_castRayVsConvex_rayOriginLocal, _castRayVsConvex_rayOriginLocal, _castRayVsConvex_invQuat);
-
-    // set ray direction from parameters
-    vec3.set(_castRayVsConvex_rayDirectionLocal, directionX, directionY, directionZ);
-    // transform ray direction: direction rotated by inverse quaternion
-    vec3.transformQuat(_castRayVsConvex_rayDirectionLocal, _castRayVsConvex_rayDirectionLocal, _castRayVsConvex_invQuat);
+    localRay(_castRayVsConvex_rayOriginLocal, _castRayVsConvex_rayDirectionLocal, ray);
 
     // scale direction by ray length for GJK
     vec3.scale(_castRayVsConvex_rayDirectionLocal, _castRayVsConvex_rayDirectionLocal, length);
@@ -169,9 +134,11 @@ export function castRayVsConvex(
     }
 }
 
+/** cast ray implementation for convex shapes */
+export const castRayVsConvex: CastRayVsShapeFn<Shape> = /* @__PURE__ */ placedCastRayFn(castRayVsConvexPlaced);
+
 /* collide point */
 
-const _collidePointVsConvex_quatB = /* @__PURE__ */ quat.create();
 const _collidePointVsConvex_scaleB = /* @__PURE__ */ vec3.create();
 const _collidePointVsConvex_localPoint = /* @__PURE__ */ vec3.create();
 const _collidePointVsConvex_pointSupport = /* @__PURE__ */ createSupport();
@@ -179,44 +146,24 @@ const _collidePointVsConvex_shapeSupport = /* @__PURE__ */ createSupport();
 const _collidePointVsConvex_gjkResult = /* @__PURE__ */ createGjkClosestPoints();
 const _collidePointVsConvex_initialDirection = /* @__PURE__ */ vec3.create();
 const _collidePointVsConvex_scaledAABB = /* @__PURE__ */ box3.create();
-const _collidePointVsConvex_scaleVec = /* @__PURE__ */ vec3.create();
 const _collidePointHit = /* @__PURE__ */ createCollidePointHit();
 
-/** collide point implementation for convex shapes */
-export function collidePointVsConvex(
+function collidePointVsConvexPlaced(
     collector: CollidePointCollector,
     settings: CollidePointSettings,
-    pointX: number,
-    pointY: number,
-    pointZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    _subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    point: PlacedQuery,
 ): void {
-    // transform point to shape's local space
-    const localX = pointX - posBX;
-    const localY = pointY - posBY;
-    const localZ = pointZ - posBZ;
+    const subShapeIdB = point[0];
 
-    // apply inverse rotation
-    quat.set(_collidePointVsConvex_quatB, quatBX, quatBY, quatBZ, quatBW);
-    quat.conjugate(_collidePointVsConvex_quatB, _collidePointVsConvex_quatB);
-    vec3.set(_collidePointVsConvex_localPoint, localX, localY, localZ);
-    vec3.transformQuat(_collidePointVsConvex_localPoint, _collidePointVsConvex_localPoint, _collidePointVsConvex_quatB);
+    // transform point to shape's local space
+    localPoint(_collidePointVsConvex_localPoint, point);
 
     // early-out: AABB test
-    vec3.set(_collidePointVsConvex_scaleVec, scaleBX, scaleBY, scaleBZ);
-    box3.scale(_collidePointVsConvex_scaledAABB, shapeB.aabb, _collidePointVsConvex_scaleVec);
+    _collidePointVsConvex_scaleB[0] = point[9];
+    _collidePointVsConvex_scaleB[1] = point[10];
+    _collidePointVsConvex_scaleB[2] = point[11];
+    box3.scale(_collidePointVsConvex_scaledAABB, shapeB.aabb, _collidePointVsConvex_scaleB);
     if (!box3.containsPoint(_collidePointVsConvex_scaledAABB, _collidePointVsConvex_localPoint)) {
         return;
     }
@@ -225,7 +172,6 @@ export function collidePointVsConvex(
     setPointSupport(_collidePointVsConvex_pointSupport, _collidePointVsConvex_localPoint);
 
     // get shape support function with scale applied
-    vec3.set(_collidePointVsConvex_scaleB, scaleBX, scaleBY, scaleBZ);
     setShapeSupport(
         _collidePointVsConvex_shapeSupport,
         shapeB,
@@ -258,6 +204,10 @@ export function collidePointVsConvex(
         collector.addHit(_collidePointHit);
     }
 }
+
+/** collide point implementation for convex shapes */
+export const collidePointVsConvex: CollidePointVsShapeFn<Shape> =
+    /* @__PURE__ */ placedCollidePointFn(collidePointVsConvexPlaced);
 
 /* collide convex vs convex */
 
@@ -521,7 +471,7 @@ function collideConvexInA(
         getShapeSupportingFace(
             _collideConvex_hit.faceA,
             shapeA,
-            _collideConvex_hit.subShapeIdA,
+            EMPTY_SUB_SHAPE_ID,
             _collideConvex_faceDirA,
             transformAInWorld,
             scaleA,
@@ -538,7 +488,7 @@ function collideConvexInA(
         getShapeSupportingFace(
             _collideConvex_hit.faceB,
             shapeB,
-            _collideConvex_hit.subShapeIdB,
+            EMPTY_SUB_SHAPE_ID,
             _collideConvex_faceDirB,
             _collideConvex_BtoWorld,
             scaleB,
@@ -755,7 +705,7 @@ export function castConvexVsConvexLocal(
         getShapeSupportingFace(
             _castConvex_castShapeHit.faceA,
             shapeA,
-            subShapeIdA,
+            EMPTY_SUB_SHAPE_ID,
             _castConvex_convexQueryNormal,
             _castConvex_AtoWorldAtContact,
             scaleA,
@@ -765,7 +715,7 @@ export function castConvexVsConvexLocal(
         getShapeSupportingFace(
             _castConvex_castShapeHit.faceB,
             shapeB,
-            subShapeIdB,
+            EMPTY_SUB_SHAPE_ID,
             _castConvex_gjkResult.separatingAxis,
             targetTransform,
             scaleB,

@@ -1,5 +1,6 @@
 import { type Vec3, vec3 } from 'math';
 import type { Shape } from '../shapes/shapes';
+import { clearArray } from '../utils/clear-array';
 import type { Face } from '../utils/face';
 import { pool } from '../utils/pool';
 import {
@@ -206,8 +207,8 @@ export class InternalEdgeRemovingCollector implements CollideShapeCollector {
         for (const vf of this.voidedFeatures) {
             voidedFeaturesPool.release(vf);
         }
-        this.voidedFeatures.length = 0;
-        this.delayedResults.length = 0;
+        clearArray(this.voidedFeatures);
+        clearArray(this.delayedResults);
     }
 
     /**

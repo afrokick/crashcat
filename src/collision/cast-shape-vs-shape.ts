@@ -1,5 +1,6 @@
 import { type Vec3, vec3 } from 'math';
 import type { CastShapeVsShapeFn, Shape } from '../shapes/shapes';
+import { clearArray } from '../utils/clear-array';
 import { createFace, type Face } from '../utils/face';
 import { pool } from '../utils/pool';
 import { INITIAL_EARLY_OUT_FRACTION } from './cast-utils';
@@ -169,7 +170,7 @@ export class AllCastShapeCollector implements CastShapeCollector {
     reset(): void {
         this.bodyIdB = -1;
         this.hitPool.reset();
-        this.hits.length = 0;
+        clearArray(this.hits);
         this.earlyOutFraction = INITIAL_EARLY_OUT_FRACTION;
     }
 

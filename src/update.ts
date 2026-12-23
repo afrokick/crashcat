@@ -9,8 +9,8 @@ import * as rigidBodyStep from './body/rigid-body-step';
 import { EMPTY_SUB_SHAPE_ID } from './body/sub-shape';
 import type { BodyVisitor } from './broadphase/body-visitor';
 import * as broadphase from './broadphase/broadphase';
+import { SHAPE_CASTS, warnWithoutCasts } from './build-flags';
 import * as ccd from './ccd';
-import { rayHitsBox3 } from './collision/cast-utils';
 import { collidePlacedWithInternalEdgeRemoval } from './collision/internal-edge-removing-collector';
 import {
     type CastShapeCollector,
@@ -38,7 +38,18 @@ import { MAX_CONTACT_POINTS } from './manifold/manifold';
 import * as pairs from './pairs';
 import { getShapeInnerRadius, getShapeMaterial } from './shapes/shapes';
 import { translateFace } from './utils/face';
+import { sortIndices } from './utils/sort-indices';
 import type { World } from './world';
+
+/**
+ * the numbers a step passes on to every joint, one of them in every iteration. a fractional number read from a field that only
+ * ever held numbers is a new heap number for every such call. these fields start as null, which makes v8 keep them as
+ * references to a number that is passed on as it is, and are written only when the number changes
+ */
+const _updateWorld_numbers = {
+    warmStartImpulseRatio: null! as number,
+    baumgarteFactor: null! as number,
+};
 
 /**
  * Updates the physics world with a given time step
@@ -182,6 +193,8 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
     // in equilibrium is a little less stable across a big jump in step length)
     const warmStartImpulseRatio =
         world.settings.solver.warmStarting && world.previousTimeStep > 0 ? Math.min(timeStep / world.previousTimeStep, 4) : 0.0;
+    const numbers = _updateWorld_numbers;
+    if (numbers.warmStartImpulseRatio !== warmStartImpulseRatio) numbers.warmStartImpulseRatio = warmStartImpulseRatio;
 
     /* store current delta time for next frame's warm start calculation */
     world.previousTimeStep = timeStep;
@@ -205,13 +218,13 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
                 world.constraints,
                 world.bodies,
                 island.constraintIds,
-                warmStartImpulseRatio,
+                numbers.warmStartImpulseRatio,
             );
             contactConstraints.warmStartVelocityConstraints(
                 world.contactConstraints,
                 world.bodies,
                 island.contactIndices,
-                warmStartImpulseRatio,
+                numbers.warmStartImpulseRatio,
             );
         }
 
@@ -253,16 +266,21 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
     // and the CCD pipeline handles position integration.
     velocityIntegrationUpdate(world, timeStep);
 
-    /* find CCD contacts for bodies with LINEAR_CAST motion quality */
-    findCCDContacts(world, timeStep, listener);
+    if (SHAPE_CASTS) {
+        /* find CCD contacts for bodies with LINEAR_CAST motion quality */
+        findCCDContacts(world, timeStep, listener);
 
-    /* sort CCD bodies by time of impact */
-    sortCCDBodies(world.ccd);
+        /* sort CCD bodies by time of impact */
+        sortCCDBodies(world.ccd);
 
-    /* resolve CCD contacts (move bodies to collision points) */
-    resolveCCDContacts(world);
+        /* resolve CCD contacts (move bodies to collision points) */
+        resolveCCDContacts(world);
+    }
 
     /* solve position constraints, per island */
+    if (numbers.baumgarteFactor !== world.settings.solver.baumgarteFactor) {
+        numbers.baumgarteFactor = world.settings.solver.baumgarteFactor;
+    }
     for (let islandIndex = 0; islandIndex < worldIslands.length; islandIndex++) {
         const island = worldIslands[islandIndex];
         // skip empty islands (no contacts AND no constraints)
@@ -288,7 +306,7 @@ export function updateWorld(world: World, listener: Listener | undefined, timeSt
                         world.constraints,
                         world.bodies,
                         island.constraintIds,
-                        world.settings.solver.baumgarteFactor,
+                        numbers.baumgarteFactor,
                         timeStep,
                     ) || appliedImpulse;
             }
@@ -801,9 +819,6 @@ const _narrowphase_tempManifold = /* @__PURE__ */ manifold.createContactManifold
 const _bodyPairCache_invRA = /* @__PURE__ */ quat.create();
 const _bodyPairCache_deltaPos = /* @__PURE__ */ vec3.create();
 const _bodyPairCache_deltaRot = /* @__PURE__ */ quat.create();
-const _bodyPairCache_diff = /* @__PURE__ */ vec3.create();
-const _bodyPairCache_cachedPos = /* @__PURE__ */ vec3.create();
-const _bodyPairCache_cachedRot = /* @__PURE__ */ quat.create();
 
 /**
  * Compute the relative pose of body B in body A's local frame.
@@ -852,24 +867,22 @@ function getContactsFromCache(
     // read valid=1 but the chain was emptied, so narrowphase must run clean.
     if (world.pairs.firstContact[pairRecordIndex] === contacts.INVALID_CONTACT_KEY) return false;
 
-    // read the cached relative pose from the record's pose-cache block
-    _bodyPairCache_cachedPos[0] = poseCache[cacheBase + pairs.CACHE_DP];
-    _bodyPairCache_cachedPos[1] = poseCache[cacheBase + pairs.CACHE_DP + 1];
-    _bodyPairCache_cachedPos[2] = poseCache[cacheBase + pairs.CACHE_DP + 2];
-
-    _bodyPairCache_cachedRot[0] = poseCache[cacheBase + pairs.CACHE_DR];
-    _bodyPairCache_cachedRot[1] = poseCache[cacheBase + pairs.CACHE_DR + 1];
-    _bodyPairCache_cachedRot[2] = poseCache[cacheBase + pairs.CACHE_DR + 2];
-    _bodyPairCache_cachedRot[3] = poseCache[cacheBase + pairs.CACHE_DR + 3];
-
     // |currDeltaPos - cachedDeltaPos|² <= threshold
-    vec3.sub(_bodyPairCache_diff, currDeltaPos, _bodyPairCache_cachedPos);
-    if (vec3.squaredLength(_bodyPairCache_diff) > world.settings.narrowphase.bodyPairCacheMaxDeltaPositionSq) {
+    // this and the dot are written out: a call that is not inlined returns a number as a heap allocation
+    const dx = currDeltaPos[0] - poseCache[cacheBase + pairs.CACHE_DP];
+    const dy = currDeltaPos[1] - poseCache[cacheBase + pairs.CACHE_DP + 1];
+    const dz = currDeltaPos[2] - poseCache[cacheBase + pairs.CACHE_DP + 2];
+    if (dx * dx + dy * dy + dz * dz > world.settings.narrowphase.bodyPairCacheMaxDeltaPositionSq) {
         return false;
     }
 
     // |dot(currDeltaRot, cachedDeltaRot)| >= cos(maxAngle/2)
-    const rotDot = Math.abs(quat.dot(currDeltaRot, _bodyPairCache_cachedRot));
+    const rotDot = Math.abs(
+        currDeltaRot[0] * poseCache[cacheBase + pairs.CACHE_DR] +
+            currDeltaRot[1] * poseCache[cacheBase + pairs.CACHE_DR + 1] +
+            currDeltaRot[2] * poseCache[cacheBase + pairs.CACHE_DR + 2] +
+            currDeltaRot[3] * poseCache[cacheBase + pairs.CACHE_DR + 3],
+    );
     if (rotDot < world.settings.narrowphase.bodyPairCacheCosMaxDeltaRotationDiv2) {
         return false;
     }
@@ -1059,13 +1072,14 @@ function wakeBodiesInUserConstraints(world: World): void {
     }
 }
 
-const _velocity_rotationVector = /* @__PURE__ */ vec3.create();
-const _velocity_axis = /* @__PURE__ */ vec3.create();
 const _velocity_rotationQuat = /* @__PURE__ */ quat.create();
 const _velocity_displacement = /* @__PURE__ */ vec3.create();
 
 /** integrates velocities into positions (p += v*dt) and angular velocities into orientations */
 function velocityIntegrationUpdate(world: World, timeStep: number): void {
+    const ccdBodies = world.ccd.ccdBodyStorage;
+    let numCCDBodies = 0;
+
     for (let i = 0; i < world.bodies.activeBodyCount; i++) {
         const body = world.bodies.pool[world.bodies.activeBodyIndices[i]];
         if (body.sleeping) continue;
@@ -1081,13 +1095,22 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
         // rotate first, helps avoid artifacts with long thin bodies
         // angular integration: orientation = rotation_quat * orientation
         // convert angular velocity to axis-angle rotation
-        const rotationVector = vec3.scale(_velocity_rotationVector, mp.angularVelocity, timeStep);
-        const angle = vec3.length(rotationVector);
+        // written out: a fractional number passed to or returned from a call that is not inlined is a heap allocation
+        const rotationX = mp.angularVelocity[0] * timeStep;
+        const rotationY = mp.angularVelocity[1] * timeStep;
+        const rotationZ = mp.angularVelocity[2] * timeStep;
+        const angle = Math.sqrt(rotationX * rotationX + rotationY * rotationY + rotationZ * rotationZ);
 
         if (angle > 1e-6) {
             // create rotation quaternion from axis-angle
-            const axis = vec3.scale(_velocity_axis, rotationVector, 1 / angle);
-            const rotationQuat = quat.setAxisAngle(_velocity_rotationQuat, axis, angle);
+            const invAngle = 1 / angle;
+            const halfAngle = angle * 0.5;
+            const sinHalfAngle = Math.sin(halfAngle);
+            const rotationQuat = _velocity_rotationQuat;
+            rotationQuat[0] = sinHalfAngle * (rotationX * invAngle);
+            rotationQuat[1] = sinHalfAngle * (rotationY * invAngle);
+            rotationQuat[2] = sinHalfAngle * (rotationZ * invAngle);
+            rotationQuat[3] = Math.cos(halfAngle);
 
             // apply rotation: q' = rotation * q
             quat.multiply(body.quaternion, rotationQuat, body.quaternion);
@@ -1097,7 +1120,10 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
         }
 
         // calculate linear displacement
-        const displacement = vec3.scale(_velocity_displacement, mp.linearVelocity, timeStep);
+        const displacement = _velocity_displacement;
+        displacement[0] = mp.linearVelocity[0] * timeStep;
+        displacement[1] = mp.linearVelocity[1] * timeStep;
+        displacement[2] = mp.linearVelocity[2] * timeStep;
 
         // if the position should be updated (or if it is delayed because of ccd)
         let updatePosition = true;
@@ -1106,7 +1132,11 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
         // kinematic bodies cannot be stopped by collisions (infinite mass), so ccd is meaningless for them
         const useCCD = mp.motionQuality === MotionQuality.LINEAR_CAST && body.motionType === MotionType.DYNAMIC && !body.sensor;
 
-        if (useCCD) {
+        if (!SHAPE_CASTS && useCCD) {
+            warnWithoutCasts('a body with MotionQuality.LINEAR_CAST moves as a DISCRETE one and can pass through thin walls');
+        }
+
+        if (SHAPE_CASTS && useCCD) {
             const innerRadius = getShapeInnerRadius(body.shape);
             const threshold = world.settings.ccd.linearCastThreshold * innerRadius;
             const displacementLenSq = vec3.squaredLength(displacement);
@@ -1115,8 +1145,8 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
                 // acquire CCD body from pool
                 const ccdBody = ccd.ccdBodyPool.request();
                 ccd.resetCCDBody(ccdBody);
-                const ccdIndex = world.ccd.ccdBodies.length;
-                world.ccd.ccdBodies.push(ccdBody);
+                const ccdIndex = numCCDBodies++;
+                ccdBodies[ccdIndex] = ccdBody;
                 body.ccdBodyIndex = ccdIndex;
 
                 // initialize CCD body
@@ -1146,6 +1176,10 @@ function velocityIntegrationUpdate(world: World, timeStep: number): void {
             rigidBodyStep.deriveTransform(body);
         }
     }
+
+    // cut the list to the bodies found this step
+    if (ccdBodies.length > numCCDBodies) ccdBodies.length = numCCDBodies;
+    world.ccd.ccdBodies = ccdBodies;
 }
 
 /**
@@ -1183,7 +1217,8 @@ const ccdCastShapeCollector: CastShapeCollector & {
     ccdBody: null! as ccd.CCDBody,
     bodyA: null! as RigidBody,
     bodyB: null! as RigidBody,
-    timeStep: 0,
+    // null, so v8 keeps a reference to the number and does not allocate it anew for every call it is passed to
+    timeStep: null! as number,
 
     // result state
     bodyIdB: -1,
@@ -1288,12 +1323,13 @@ const ccdBodyVisitor: BodyVisitor & {
     reset(): void;
 } = {
     shouldExit: false,
+    ignoresFraction: true,
 
     // state configured via setup()
     world: null! as World,
     ccdBody: null! as ccd.CCDBody,
     bodyA: null! as RigidBody,
-    timeStep: 0,
+    timeStep: null! as number,
     earlyOutFraction: Number.MAX_VALUE,
 
     castSettings: createDefaultCastShapeSettings(),
@@ -1360,25 +1396,7 @@ const ccdBodyVisitor: BodyVisitor & {
         // ray vs AABB test: early-out if the swept path can't reach the expanded AABB. the ray is
         // the relative displacement itself with length 1, so slab t-values and the cap are both
         // sweep fractions (a world-length cap would wrongly cull sweeps shorter than 1 unit).
-        if (
-            !rayHitsBox3(
-                this.bodyA.position[0],
-                this.bodyA.position[1],
-                this.bodyA.position[2],
-                _ccd_relativeDisplacement[0],
-                _ccd_relativeDisplacement[1],
-                _ccd_relativeDisplacement[2],
-                1,
-                _ccd_expandedAABB[0],
-                _ccd_expandedAABB[1],
-                _ccd_expandedAABB[2],
-                _ccd_expandedAABB[3],
-                _ccd_expandedAABB[4],
-                _ccd_expandedAABB[5],
-            )
-        ) {
-            return;
-        }
+        if (!ccd.sweepHitsBox(this.bodyA.position, _ccd_relativeDisplacement, _ccd_expandedAABB)) return;
 
         // narrowphase: shape cast
         ccdCastShapeCollector.setup(this.ccdBody, this.bodyA, bodyB, this.timeStep);
@@ -1772,20 +1790,18 @@ function applyCCD(world: World, ccdBody: ccd.CCDBody, bodyA: RigidBody, bodyB: R
     }
 }
 
-let _compareCCDOrder_ccdBodies: ccd.CCDBody[] = [];
-
-/** comparator for sorting CCD body indices by time of impact */
-function compareCCDOrder(indexA: number, indexB: number): number {
-    const a = _compareCCDOrder_ccdBodies[indexA];
-    const b = _compareCCDOrder_ccdBodies[indexB];
+/** whether the CCD body at indexA is resolved before the one at indexB: by time of impact */
+function isCCDBodyBefore(indexA: number, indexB: number, ccdBodies: ccd.CCDBody[]): boolean {
+    const a = ccdBodies[indexA];
+    const b = ccdBodies[indexB];
 
     // primary sort: time of impact (earliest first)
     if (a.fractionPlusSlop !== b.fractionPlusSlop) {
-        return a.fractionPlusSlop - b.fractionPlusSlop;
+        return a.fractionPlusSlop < b.fractionPlusSlop;
     }
 
     // secondary sort: deterministic tie-breaker using bodyIndex
-    return a.bodyIndex - b.bodyIndex;
+    return a.bodyIndex < b.bodyIndex;
 }
 
 /**
@@ -1793,16 +1809,15 @@ function compareCCDOrder(indexA: number, indexB: number): number {
  * sorts indices into state.order, so the records and every body's ccdBodyIndex stay where they are.
  */
 function sortCCDBodies(state: ccd.CCD): void {
-    const order = state.order;
+    const order = state.orderStorage;
     const count = state.ccdBodies.length;
-    order.length = count;
     for (let i = 0; i < count; i++) {
         order[i] = i;
     }
-    if (count <= 1) return;
+    if (order.length > count) order.length = count;
 
-    _compareCCDOrder_ccdBodies = state.ccdBodies;
-    order.sort(compareCCDOrder);
+    sortIndices(order, isCCDBodyBefore, state.ccdBodies, undefined);
+    state.order = order;
 }
 
 const _resolveCCDContacts_movement = /* @__PURE__ */ vec3.create();

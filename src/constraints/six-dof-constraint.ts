@@ -176,12 +176,7 @@ function resetConstraint(constraint: SixDOFConstraint): void {
     constraint.enabled = true;
     constraint._sleeping = false;
     constraint._pooled = false;
-    pointConstraintPart.deactivate(constraint.pointConstraintPart);
-    rotationEulerConstraintPart.deactivate(constraint.rotationConstraintPart);
-    swingTwistConstraintPart.deactivate(constraint.swingTwistConstraintPart);
-    for (const part of constraint.translationConstraintPart) axisConstraintPart.deactivate(part);
-    for (const part of constraint.motorTranslationConstraintPart) axisConstraintPart.deactivate(part);
-    for (const part of constraint.motorRotationConstraintPart) angleConstraintPart.deactivate(part);
+    resetWarmStart(constraint);
 }
 
 /** Settings for creating a SixDOF constraint */
@@ -294,12 +289,7 @@ function updateFixedFreeAxis(constraint: SixDOFConstraint): void {
 
     // on change, deactivate all parts to reset warm starting
     if (oldFreeAxis !== constraint.freeAxis || oldFixedAxis !== constraint.fixedAxis) {
-        for (const part of constraint.translationConstraintPart) axisConstraintPart.deactivate(part);
-        pointConstraintPart.deactivate(constraint.pointConstraintPart);
-        swingTwistConstraintPart.deactivate(constraint.swingTwistConstraintPart);
-        rotationEulerConstraintPart.deactivate(constraint.rotationConstraintPart);
-        for (const part of constraint.motorTranslationConstraintPart) axisConstraintPart.deactivate(part);
-        for (const part of constraint.motorRotationConstraintPart) angleConstraintPart.deactivate(part);
+        resetWarmStart(constraint);
     }
 }
 
@@ -477,8 +467,16 @@ export function create(world: World, settings: SixDOFConstraintSettings): SixDOF
     return constraint;
 }
 
-/** Remove a SixDOF constraint */
+/**
+ * Remove a SixDOF constraint.
+ *
+ * constraint objects are pooled: once a constraint is removed, by this or with either of its bodies, a reference to it is
+ * dead. removing a dead reference does nothing until a later `create` reuses the object, then it removes that new constraint.
+ * where a constraint can be removed elsewhere, keep its `id` and look it up with `get` first
+ */
 export function remove(world: World, constraint: SixDOFConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<SixDOFConstraint>(world.constraints, ConstraintType.SIX_DOF);
     const bodies = world.bodies;
 
@@ -498,7 +496,7 @@ export function remove(world: World, constraint: SixDOFConstraint): void {
     pool.freeIndices.push(constraint.index);
 }
 
-/** Get SixDOF constraint by id */
+/** Get SixDOF constraint by id. undefined once that constraint is removed, also when its object is reused */
 export function get(world: World, id: ConstraintId): SixDOFConstraint | undefined {
     const pool = world.constraints.pools[ConstraintType.SIX_DOF] as ConstraintPool<SixDOFConstraint> | undefined;
     if (!pool) return undefined;
@@ -790,7 +788,14 @@ function setupVelocity(constraint: SixDOFConstraint, bodies: Bodies, deltaTime: 
 
             // Get target orientation along shortest path
             quat.copy(_setup_targetOrientation, constraint.targetOrientation);
-            if (quat.dot(_setup_q, _setup_targetOrientation) < 0) {
+            // written out, not quat.dot: where a call is not inlined, the fractional number it returns is a heap allocation
+            if (
+                _setup_q[0] * _setup_targetOrientation[0] +
+                    _setup_q[1] * _setup_targetOrientation[1] +
+                    _setup_q[2] * _setup_targetOrientation[2] +
+                    _setup_q[3] * _setup_targetOrientation[3] <
+                0
+            ) {
                 quat.scale(_setup_targetOrientation, _setup_targetOrientation, -1);
             }
 
@@ -915,9 +920,6 @@ function warmStartVelocity(constraint: SixDOFConstraint, bodies: Bodies, warmSta
     const bodyB = bodies.pool[constraint.bodyIndexB];
     if (!bodyA || !bodyB || bodyA._pooled || bodyB._pooled) return;
 
-    const invMassA = bodyA.motionType === MotionType.DYNAMIC ? bodyA.motionProperties.invMass : 0;
-    const invMassB = bodyB.motionType === MotionType.DYNAMIC ? bodyB.motionProperties.invMass : 0;
-
     // warm start translation motors
     if (constraint.translationMotorActive) {
         for (let i = 0; i < 3; i++) {
@@ -926,8 +928,6 @@ function warmStartVelocity(constraint: SixDOFConstraint, bodies: Bodies, warmSta
                     constraint.motorTranslationConstraintPart[i],
                     bodyA,
                     bodyB,
-                    invMassA,
-                    invMassB,
                     constraint.translationAxis[i],
                     warmStartRatio,
                 );
@@ -961,8 +961,6 @@ function warmStartVelocity(constraint: SixDOFConstraint, bodies: Bodies, warmSta
                     constraint.translationConstraintPart[i],
                     bodyA,
                     bodyB,
-                    invMassA,
-                    invMassB,
                     constraint.translationAxis[i],
                     warmStartRatio,
                 );
@@ -993,46 +991,42 @@ function resetWarmStart(constraint: SixDOFConstraint): void {
     }
 }
 
+const _solveVelocity_limits = [0.5, 0.5];
+
 function solveVelocity(constraint: SixDOFConstraint, bodies: Bodies, deltaTime: number): boolean {
     const bodyA = bodies.pool[constraint.bodyIndexA];
     const bodyB = bodies.pool[constraint.bodyIndexB];
     if (!bodyA || !bodyB || bodyA._pooled || bodyB._pooled) return false;
 
     let impulse = false;
+    const limits = _solveVelocity_limits;
 
     // solve translation motors
     if (constraint.translationMotorActive) {
         for (let i = 0; i < 3; i++) {
-            if (axisConstraintPart.isActive(constraint.motorTranslationConstraintPart[i])) {
+            const part = constraint.motorTranslationConstraintPart[i];
+            if (axisConstraintPart.isActive(part)) {
                 switch (constraint.motorState[i]) {
-                    case MotorState.OFF: {
+                    case MotorState.OFF:
                         // apply friction only
-                        const maxLambda = constraint.maxFriction[i] * deltaTime;
-                        impulse =
-                            axisConstraintPart.solveVelocityConstraint(
-                                constraint.motorTranslationConstraintPart[i],
-                                bodyA,
-                                bodyB,
-                                constraint.translationAxis[i],
-                                -maxLambda,
-                                maxLambda,
-                            ) || impulse;
+                        limits[1] = constraint.maxFriction[i] * deltaTime;
+                        limits[0] = -limits[1];
                         break;
-                    }
                     case MotorState.VELOCITY:
                     case MotorState.POSITION:
                     case MotorState.POSITION_AND_VELOCITY:
-                        impulse =
-                            axisConstraintPart.solveVelocityConstraint(
-                                constraint.motorTranslationConstraintPart[i],
-                                bodyA,
-                                bodyB,
-                                constraint.translationAxis[i],
-                                deltaTime * constraint.motorSettings[i].minForceLimit,
-                                deltaTime * constraint.motorSettings[i].maxForceLimit,
-                            ) || impulse;
+                        limits[0] = deltaTime * constraint.motorSettings[i].minForceLimit;
+                        limits[1] = deltaTime * constraint.motorSettings[i].maxForceLimit;
                         break;
                 }
+                impulse =
+                    axisConstraintPart.solveVelocityConstraintWithLimits(
+                        part,
+                        bodyA,
+                        bodyB,
+                        constraint.translationAxis[i],
+                        limits,
+                    ) || impulse;
             }
         }
     }
@@ -1041,36 +1035,24 @@ function solveVelocity(constraint: SixDOFConstraint, bodies: Bodies, deltaTime: 
     if (constraint.rotationMotorActive) {
         for (let i = 0; i < 3; i++) {
             const axis = SixDOFAxis.ROTATION_X + i;
-            if (angleConstraintPart.isActive(constraint.motorRotationConstraintPart[i])) {
+            const part = constraint.motorRotationConstraintPart[i];
+            if (angleConstraintPart.isActive(part)) {
                 switch (constraint.motorState[axis]) {
-                    case MotorState.OFF: {
+                    case MotorState.OFF:
                         // apply friction only
-                        const maxLambda = constraint.maxFriction[axis] * deltaTime;
-                        impulse =
-                            angleConstraintPart.solveVelocityConstraint(
-                                constraint.motorRotationConstraintPart[i],
-                                bodyA,
-                                bodyB,
-                                constraint.rotationAxis[i],
-                                -maxLambda,
-                                maxLambda,
-                            ) || impulse;
+                        part.maxLambda = constraint.maxFriction[axis] * deltaTime;
+                        part.minLambda = -part.maxLambda;
                         break;
-                    }
                     case MotorState.VELOCITY:
                     case MotorState.POSITION:
                     case MotorState.POSITION_AND_VELOCITY:
-                        impulse =
-                            angleConstraintPart.solveVelocityConstraint(
-                                constraint.motorRotationConstraintPart[i],
-                                bodyA,
-                                bodyB,
-                                constraint.rotationAxis[i],
-                                deltaTime * constraint.motorSettings[axis].minTorqueLimit,
-                                deltaTime * constraint.motorSettings[axis].maxTorqueLimit,
-                            ) || impulse;
+                        part.minLambda = deltaTime * constraint.motorSettings[axis].minTorqueLimit;
+                        part.maxLambda = deltaTime * constraint.motorSettings[axis].maxTorqueLimit;
                         break;
                 }
+                impulse =
+                    angleConstraintPart.solveVelocityConstraintWithLimits(part, bodyA, bodyB, constraint.rotationAxis[i]) ||
+                    impulse;
             }
         }
     }
@@ -1089,20 +1071,19 @@ function solveVelocity(constraint: SixDOFConstraint, bodies: Bodies, deltaTime: 
         for (let i = 0; i < 3; i++) {
             if (axisConstraintPart.isActive(constraint.translationConstraintPart[i])) {
                 // a limited axis pushes only from the side it is limited on
-                let limitMin = -Infinity;
-                let limitMax = Infinity;
+                limits[0] = -Infinity;
+                limits[1] = Infinity;
                 if (!isFixedAxis(constraint, i as SixDOFAxis)) {
-                    if (constraint.displacement[i] <= constraint.limitMin[i]) limitMin = 0;
-                    else if (constraint.displacement[i] >= constraint.limitMax[i]) limitMax = 0;
+                    if (constraint.displacement[i] <= constraint.limitMin[i]) limits[0] = 0;
+                    else if (constraint.displacement[i] >= constraint.limitMax[i]) limits[1] = 0;
                 }
                 impulse =
-                    axisConstraintPart.solveVelocityConstraint(
+                    axisConstraintPart.solveVelocityConstraintWithLimits(
                         constraint.translationConstraintPart[i],
                         bodyA,
                         bodyB,
                         constraint.translationAxis[i],
-                        limitMin,
-                        limitMax,
+                        limits,
                     ) || impulse;
             }
         }
@@ -1380,7 +1361,7 @@ export function setLimitedAxis(constraint: SixDOFConstraint, axis: number, min: 
 
 /** the constraint definition for six-dof constraint */
 export const def = /* @__PURE__ */ (() =>
-    defineConstraint<SixDOFConstraint>({
+    /* @__PURE__ */ defineConstraint<SixDOFConstraint>({
         type: ConstraintType.SIX_DOF,
         setupVelocity,
         warmStartVelocity,

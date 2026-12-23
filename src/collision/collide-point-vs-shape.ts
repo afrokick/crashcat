@@ -1,4 +1,5 @@
 import { EMPTY_SUB_SHAPE_ID } from '../body/sub-shape';
+import { clearArray } from '../utils/clear-array';
 import { pool } from '../utils/pool';
 
 export type CollidePointHit = {
@@ -61,7 +62,7 @@ export class AllCollidePointCollector implements CollidePointCollector {
     reset(): void {
         this.bodyIdB = -1;
         this.hitPool.reset();
-        this.hits.length = 0;
+        clearArray(this.hits);
         this.earlyOutFraction = Number.MAX_VALUE;
     }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { triangleMeshBvh } from '../../src';
 import { buildTriangleMesh } from '../../src/shapes/utils/triangle-mesh-builder';
-import { getActiveEdges } from '../../src/shapes/utils/triangle-mesh-data';
+import { calculateTriangleAABB, getActiveEdges } from '../../src/shapes/utils/triangle-mesh-data';
 
 const activeEdgeCosThresholdAngle = 0.996195;
 
@@ -591,5 +591,100 @@ describe('TriangleMeshBuilder active edges per jolt', () => {
 
     test('a convex fold just under the threshold is inactive', () => {
         expectSharedEdge(buildFold(9, false), false);
+    });
+});
+
+describe('TriangleMeshBuilder on a mesh with every kind of repetition', () => {
+    // a lattice small enough for vertices, triangles and edges to repeat in all ways: welded copies, rotated and flipped
+    // triangles, copies with another material, degenerate ones and edges of up to a dozen triangles
+    const makeMesh = (seed: number, triangles: number) => {
+        let state = seed;
+        const next = (n: number) => {
+            state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+            return (state >>> 8) % n;
+        };
+        const positions: number[] = [];
+        const materialIds: number[] = [];
+        for (let i = 0; i < triangles * 3; i++) {
+            // the last digits are below the weld grid
+            for (let axis = 0; axis < 3; axis++) positions.push((next(4) - 2) * 0.3 + next(2) * 1e-10);
+            if (i % 3 === 0) materialIds.push(next(3));
+        }
+        return { positions, indices: positions.map((_, i) => i).slice(0, triangles * 3), materialIds };
+    };
+
+    test('keeps the vertices and triangles that maps by their text would, in the same order', () => {
+        for (const seed of [1, 2, 3]) {
+            const mesh = makeMesh(seed, 900);
+            const { data } = buildTriangleMesh({
+                ...mesh,
+                degenerateTolerance: 1e-6,
+                bvhMaxLeafTris: 1e6, // one leaf: the triangles stay in order
+                bvhSplitStrategy: triangleMeshBvh.BvhSplitStrategy.CENTER,
+                activeEdgeCosThresholdAngle: 1.1, // only an edge that is not shared by two triangles, or is back to back, is active
+            });
+
+            const vertices = new Map<string, number>();
+            const positions: number[] = [];
+            const vertexOf = (index: number) => {
+                const xyz = mesh.positions.slice(index * 3, index * 3 + 3);
+                const key = xyz.map((v) => `${Math.round(v * 1e8)}`).join();
+                if (!vertices.has(key)) {
+                    vertices.set(key, vertices.size);
+                    positions.push(...xyz);
+                }
+                return vertices.get(key)!;
+            };
+            const welded = mesh.indices.map(vertexOf);
+            const kept = new Map<string, number[]>();
+            for (let i = 0; i < welded.length; i += 3) {
+                const triangle = welded.slice(i, i + 3);
+                const [a, b, c] = triangle.map((v) => positions.slice(v * 3, v * 3 + 3));
+                const [u, w] = [b.map((v, k) => v - a[k]), c.map((v, k) => v - a[k])];
+                if (Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) < 1e-6) continue;
+                const first = triangle.indexOf(Math.min(...triangle));
+                const key = [0, 1, 2].map((k) => triangle[(first + k) % 3]).join();
+                const material = mesh.materialIds[i / 3];
+                if (!kept.has(`${key},${material}`)) kept.set(`${key},${material}`, [...triangle, material]);
+            }
+            const edges = new Map<string, number>();
+            const edgeKeys = (triangle: number[]) => [0, 1, 2].map((k) => [triangle[k], triangle[(k + 1) % 3]].sort().join());
+            for (const triangle of kept.values()) {
+                for (const key of edgeKeys(triangle)) edges.set(key, (edges.get(key) ?? 0) + 1);
+            }
+
+            expect(data.positions).toEqual(positions);
+            const buffer = data.triangleBuffer;
+            const built = Array.from({ length: data.triangleCount }, (_, i) => [0, 1, 2, 7].map((k) => buffer[i * 8 + k]));
+            expect(built).toEqual([...kept.values()]);
+            expect(kept.size).toBeLessThan(900);
+            for (const [i, triangle] of [...kept.values()].entries()) {
+                edgeKeys(triangle).forEach((key, k) => {
+                    if (edges.get(key) !== 2) expect((getActiveEdges(data, i) >> k) & 1).toBe(1);
+                });
+            }
+        }
+    });
+
+    test('the triangle bounds are in the order the bvh left the triangles in', () => {
+        for (const strategy of [
+            triangleMeshBvh.BvhSplitStrategy.CENTER,
+            triangleMeshBvh.BvhSplitStrategy.AVERAGE,
+            triangleMeshBvh.BvhSplitStrategy.SAH,
+        ]) {
+            const { data } = buildTriangleMesh({
+                ...makeMesh(4, 300),
+                degenerateTolerance: 1e-6,
+                bvhMaxLeafTris: 2,
+                bvhSplitStrategy: strategy,
+                activeEdgeCosThresholdAngle,
+            });
+            expect(data.triangleAABBs).toHaveLength(data.triangleCount * 6);
+            for (let i = 0; i < data.triangleCount; i++) {
+                const box: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
+                calculateTriangleAABB(box, data, i);
+                expect(data.triangleAABBs.slice(i * 6, i * 6 + 6)).toEqual(box);
+            }
+        }
     });
 });

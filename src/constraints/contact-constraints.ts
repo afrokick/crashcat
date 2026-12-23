@@ -263,14 +263,19 @@ function setContactSettings(settings: ContactSettings, bodyA: body.RigidBody, bo
 }
 
 /**
- * Calculate friction bias with surface velocity support.
+ * Calculate friction bias (velocity along the tangent) with surface velocity support, into the friction part.
  * Enables conveyor belts, rotating platforms, etc.
+ * @param part friction constraint part whose bias to set
  * @param settings contact settings containing surface velocities
  * @param rA moment arm from body A's COM to contact point
  * @param tangent friction tangent direction (normalized)
- * @returns friction bias (velocity along tangent)
  */
-function calculateFrictionBias(settings: ContactSettings, rA: Vec3, tangent: Vec3): number {
+function calculateFrictionBias(
+    part: axisConstraintPart.AxisConstraintPart,
+    settings: ContactSettings,
+    rA: Vec3,
+    tangent: Vec3,
+): void {
     // surface velocity in world space + angular contribution: ω_surface × r
     const svx =
         settings.relativeLinearSurfaceVelocity[0] +
@@ -283,7 +288,7 @@ function calculateFrictionBias(settings: ContactSettings, rA: Vec3, tangent: Vec
         (settings.relativeAngularSurfaceVelocity[0] * rA[1] - settings.relativeAngularSurfaceVelocity[1] * rA[0]);
 
     // project onto tangent
-    return tangent[0] * svx + tangent[1] * svy + tangent[2] * svz;
+    part.springPart.bias = tangent[0] * svx + tangent[1] * svy + tangent[2] * svz;
 }
 
 const _calcBias_v1 = /* @__PURE__ */ vec3.create();
@@ -561,31 +566,39 @@ function calculateFrictionConstraintProperties(
     // the linear friction parts act at each body's friction point
     const rA = _addContactConstraint_rA;
     const rB = _addContactConstraint_rB;
-    vec3.set(rA, fpax, fpay, fpaz);
-    vec3.set(rB, fpbx, fpby, fpbz);
+    rA[0] = fpax;
+    rA[1] = fpay;
+    rA[2] = fpaz;
+    rB[0] = fpbx;
+    rB[1] = fpby;
+    rB[2] = fpbz;
 
-    constraint.frictionConstraint1.springPart.bias = calculateFrictionBias(settings, rA, constraint.tangent1);
+    calculateFrictionBias(constraint.frictionConstraint1, settings, rA, constraint.tangent1);
     setupAxisPart(constraint.frictionConstraint1, constraint, bodyA, bodyB, rA, rB, constraint.tangent1);
 
-    constraint.frictionConstraint2.springPart.bias = calculateFrictionBias(settings, rA, constraint.tangent2);
+    calculateFrictionBias(constraint.frictionConstraint2, settings, rA, constraint.tangent2);
     setupAxisPart(constraint.frictionConstraint2, constraint, bodyA, bodyB, rA, rB, constraint.tangent2);
 
     if (N > 1) {
-        // angular friction bias = relative angular surface velocity along the contact normal
-        const angBias =
-            settings.relativeAngularSurfaceVelocity[0] * nx +
-            settings.relativeAngularSurfaceVelocity[1] * ny +
-            settings.relativeAngularSurfaceVelocity[2] * nz;
-
+        const angularFriction = constraint.angularFrictionConstraint;
         angularFrictionConstraintPart.calculateConstraintProperties(
-            constraint.angularFrictionConstraint,
+            angularFriction,
             bodyA,
             bodyB,
             _invInertiaA,
             _invInertiaB,
             constraint.normal,
-            angBias,
+            0,
         );
+
+        // angular friction bias = relative angular surface velocity along the contact normal.
+        // set here, not passed: a fractional argument of a call that is not inlined is a heap allocation
+        if (angularFrictionConstraintPart.isActive(angularFriction)) {
+            angularFriction.bias =
+                settings.relativeAngularSurfaceVelocity[0] * nx +
+                settings.relativeAngularSurfaceVelocity[1] * ny +
+                settings.relativeAngularSurfaceVelocity[2] * nz;
+        }
     } else {
         angularFrictionConstraintPart.deactivate(constraint.angularFrictionConstraint);
     }
@@ -794,13 +807,60 @@ function findContactOfManifold(
     return null;
 }
 
+/** contacts.createContact with the sub-shape ids of a manifold, stored after it: the constant is passed without an allocation */
+function createContactOfManifold(
+    contactsState: contacts.Contacts,
+    pairs: Pairs,
+    pairRecordIndex: number,
+    bodyA: body.RigidBody,
+    bodyB: body.RigidBody,
+    contactManifold: ContactManifold,
+): contacts.Contact {
+    const contact = contacts.createContact(
+        contactsState,
+        pairs,
+        pairRecordIndex,
+        bodyA,
+        bodyB,
+        EMPTY_SUB_SHAPE_ID,
+        EMPTY_SUB_SHAPE_ID,
+    );
+    contact.subShapeIdA = contactManifold.subShapeIdA;
+    contact.subShapeIdB = contactManifold.subShapeIdB;
+    return contact;
+}
+
+/**
+ * the listener's materials: the shapes', by sub shape id, as jolt's. an id is too large for v8's small integers, so passing one
+ * is a heap allocation, except for the id of every body with a single shape, which is passed as a constant
+ */
+function setManifoldMaterials(contactManifold: ContactManifold, bodyA: body.RigidBody, bodyB: body.RigidBody): void {
+    contactManifold.materialIdA =
+        contactManifold.subShapeIdA === EMPTY_SUB_SHAPE_ID
+            ? getShapeMaterial(bodyA.shape, EMPTY_SUB_SHAPE_ID)
+            : getShapeMaterial(bodyA.shape, contactManifold.subShapeIdA);
+    contactManifold.materialIdB =
+        contactManifold.subShapeIdB === EMPTY_SUB_SHAPE_ID
+            ? getShapeMaterial(bodyB.shape, EMPTY_SUB_SHAPE_ID)
+            : getShapeMaterial(bodyB.shape, contactManifold.subShapeIdB);
+}
+
 /** whether a contact point is close enough to a cached one, on both bodies, to take over its impulse */
 function isSameContactPoint(cp: WorldContactPoint, cached: contacts.CachedContactPoint, settings: WorldSettings): boolean {
     const threshold = settings.contacts.contactPointPreserveLambdaMaxDistSq;
-    return (
-        vec3.squaredDistance(cp.localPositionA, cached.position1) <= threshold &&
-        vec3.squaredDistance(cp.localPositionB, cached.position2) <= threshold
-    );
+    const localPositionA = cp.localPositionA;
+    const position1 = cached.position1;
+    // the distances are written out: a call that is not inlined returns a number as a heap allocation
+    const ax = position1[0] - localPositionA[0];
+    const ay = position1[1] - localPositionA[1];
+    const az = position1[2] - localPositionA[2];
+    if (!(ax * ax + ay * ay + az * az <= threshold)) return false;
+    const localPositionB = cp.localPositionB;
+    const position2 = cached.position2;
+    const bx = position2[0] - localPositionB[0];
+    const by = position2[1] - localPositionB[1];
+    const bz = position2[2] - localPositionB[2];
+    return bx * bx + by * by + bz * bz <= threshold;
 }
 
 /**
@@ -832,16 +892,7 @@ export function addContactConstraint(
     // id-sorted body pair, so matching sub-shape ids is enough after the body-order swap above)
     const existingContact = findContactOfManifold(contactsState, pairs, pairRecordIndex, contactManifold);
     const contact =
-        existingContact ??
-        contacts.createContact(
-            contactsState,
-            pairs,
-            pairRecordIndex,
-            bodyA,
-            bodyB,
-            contactManifold.subShapeIdA,
-            contactManifold.subShapeIdB,
-        );
+        existingContact ?? createContactOfManifold(contactsState, pairs, pairRecordIndex, bodyA, bodyB, contactManifold);
 
     // stamp contact as processed this frame (for stale contact cleanup)
     contact.lastProcessedFrame = contactsState.frameStamp;
@@ -864,9 +915,8 @@ export function addContactConstraint(
     // prepare contact settings that will be passed to Listener
     const contactSettings = setContactSettings(_addContactConstraint_contactSettings, bodyA, bodyB);
 
-    // the listener's materials are the shapes', by sub shape id, as jolt's: the hits that found the contact carry none
-    contactManifold.materialIdA = getShapeMaterial(bodyA.shape, contactManifold.subShapeIdA);
-    contactManifold.materialIdB = getShapeMaterial(bodyB.shape, contactManifold.subShapeIdB);
+    // only the listener reads the manifold's materials: the hits that found the contact carry none
+    if (contactListener) setManifoldMaterials(contactManifold, bodyA, bodyB);
 
     // call contact listener, which can modify ContactSettings to customize contact behavior
     if (existingContact) {
@@ -1102,8 +1152,7 @@ export function addContactConstraintFromCache(
         listenerManifold.penetrationDepth = maxPenetration === -Number.MAX_VALUE ? 0 : maxPenetration;
         listenerManifold.subShapeIdA = contact.subShapeIdA;
         listenerManifold.subShapeIdB = contact.subShapeIdB;
-        listenerManifold.materialIdA = getShapeMaterial(bodyA.shape, contact.subShapeIdA);
-        listenerManifold.materialIdB = getShapeMaterial(bodyB.shape, contact.subShapeIdB);
+        setManifoldMaterials(listenerManifold, bodyA, bodyB);
 
         contactListener.onContactPersisted(bodyA, bodyB, listenerManifold, contactSettings);
     }

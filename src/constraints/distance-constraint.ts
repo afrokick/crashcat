@@ -222,8 +222,16 @@ export function create(world: World, settings: DistanceConstraintSettings): Dist
     return constraint;
 }
 
-/** remove a distance constraint */
+/**
+ * remove a distance constraint.
+ *
+ * constraint objects are pooled: once a constraint is removed, by this or with either of its bodies, a reference to it is
+ * dead. removing a dead reference does nothing until a later `create` reuses the object, then it removes that new constraint.
+ * where a constraint can be removed elsewhere, keep its `id` and look it up with `get` first
+ */
 export function remove(world: World, constraint: DistanceConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<DistanceConstraint>(world.constraints, ConstraintType.DISTANCE);
     const bodies = world.bodies;
 
@@ -246,7 +254,7 @@ export function remove(world: World, constraint: DistanceConstraint): void {
     pool.freeIndices.push(constraint.index);
 }
 
-/** get distance constraint by id */
+/** get distance constraint by id. undefined once that constraint is removed, also when its object is reused */
 export function get(world: World, id: ConstraintId): DistanceConstraint | undefined {
     const pool = world.constraints.pools[ConstraintType.DISTANCE] as ConstraintPool<DistanceConstraint> | undefined;
     if (!pool) return undefined;
@@ -398,18 +406,7 @@ function warmStartVelocity(constraint: DistanceConstraint, bodies: Bodies, warmS
 
     if (!bodyA || !bodyB || bodyA._pooled || bodyB._pooled) return;
 
-    const invMassA = bodyA.motionType === MotionType.DYNAMIC ? bodyA.motionProperties.invMass : 0;
-    const invMassB = bodyB.motionType === MotionType.DYNAMIC ? bodyB.motionProperties.invMass : 0;
-
-    axisConstraintPart.warmStart(
-        constraint.axisConstraint,
-        bodyA,
-        bodyB,
-        invMassA,
-        invMassB,
-        constraint.worldSpaceNormal,
-        warmStartImpulseRatio,
-    );
+    axisConstraintPart.warmStart(constraint.axisConstraint, bodyA, bodyB, constraint.worldSpaceNormal, warmStartImpulseRatio);
 }
 
 function solveVelocity(constraint: DistanceConstraint, bodies: Bodies, _deltaTime: number): boolean {
@@ -500,7 +497,7 @@ export function setDistance(constraint: DistanceConstraint, minDistance: number,
 
 /** the constraint definition for distance constraint */
 export const def = /* @__PURE__ */ (() =>
-    defineConstraint<DistanceConstraint>({
+    /* @__PURE__ */ defineConstraint<DistanceConstraint>({
         type: ConstraintType.DISTANCE,
         setupVelocity,
         warmStartVelocity,

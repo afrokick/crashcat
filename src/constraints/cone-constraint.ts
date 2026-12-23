@@ -227,8 +227,16 @@ export function create(world: World, settings: ConeConstraintSettings): ConeCons
     return constraint;
 }
 
-/** remove a cone constraint */
+/**
+ * remove a cone constraint.
+ *
+ * constraint objects are pooled: once a constraint is removed, by this or with either of its bodies, a reference to it is
+ * dead. removing a dead reference does nothing until a later `create` reuses the object, then it removes that new constraint.
+ * where a constraint can be removed elsewhere, keep its `id` and look it up with `get` first
+ */
 export function remove(world: World, constraint: ConeConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<ConeConstraint>(world.constraints, ConstraintType.CONE);
     const bodies = world.bodies;
 
@@ -251,7 +259,7 @@ export function remove(world: World, constraint: ConeConstraint): void {
     pool.freeIndices.push(constraint.index);
 }
 
-/** Get cone constraint by id */
+/** Get cone constraint by id. undefined once that constraint is removed, also when its object is reused */
 export function get(world: World, id: ConstraintId): ConeConstraint | undefined {
     const pool = world.constraints.pools[ConstraintType.CONE] as ConstraintPool<ConeConstraint> | undefined;
     if (!pool) return undefined;
@@ -377,15 +385,11 @@ function solveVelocity(constraint: ConeConstraint, bodies: Bodies, _deltaTime: n
     // solve angle constraint (cone limit)
     // lambda must be >= 0 (can only push bodies apart, not pull them together)
     let rot = false;
-    if (angleConstraintPart.isActive(constraint.angleConstraintPart)) {
-        rot = angleConstraintPart.solveVelocityConstraint(
-            constraint.angleConstraintPart,
-            bodyA,
-            bodyB,
-            constraint.worldSpaceRotationAxis,
-            0, // minLambda - can only push apart
-            Infinity, // maxLambda
-        );
+    const anglePart = constraint.angleConstraintPart;
+    if (angleConstraintPart.isActive(anglePart)) {
+        anglePart.minLambda = 0;
+        anglePart.maxLambda = Infinity;
+        rot = angleConstraintPart.solveVelocityConstraintWithLimits(anglePart, bodyA, bodyB, constraint.worldSpaceRotationAxis);
     }
 
     return pos || rot;
@@ -450,7 +454,7 @@ export function getTotalLambdaRotation(constraint: ConeConstraint): number {
 
 /** the constraint definition for cone constraint */
 export const def = /* @__PURE__ */ (() =>
-    defineConstraint<ConeConstraint>({
+    /* @__PURE__ */ defineConstraint<ConeConstraint>({
         type: ConstraintType.CONE,
         setupVelocity,
         warmStartVelocity,

@@ -2038,6 +2038,30 @@ constraint.enabled = false;
 pointConstraint.remove(world, constraint);
 ```
 
+**⚠️ Storing references to constraints**
+
+Constraints are pooled like bodies. A constraint is removed by `remove`, and with either of its bodies by `rigidBody.remove`. From then on a reference to the constraint object is dead: the next `create` of the same type can reuse the object, and removing or changing it through the old reference affects the new constraint. Store `constraint.id` instead and look the constraint up with `get(world, id)`, which returns `undefined` for the id of a removed constraint.
+
+```ts
+// store the id, not the constraint
+const storedConstraintId = pointConstraint.create(world, {
+    bodyIdA: bodyA.id,
+    bodyIdB: bodyB.id,
+    pointA: [0, 4.5, 0],
+    pointB: [0, 3.5, 0],
+}).id;
+
+// removing a body removes its constraints
+rigidBody.remove(world, bodyB);
+
+// undefined, also after a new constraint reuses the object
+const constraintById = pointConstraint.get(world, storedConstraintId);
+
+if (constraintById) {
+    pointConstraint.remove(world, constraintById);
+}
+```
+
 ### Constraint Types
 
 crashcat supports the following constraint types:
@@ -2377,6 +2401,29 @@ registerConstraints([hingeConstraint.def, distanceConstraint.def]);
 ```
 
 With this approach, only the sphere, box, and capsule shapes will be included in your bundle. All other shapes (cylinder, convexHull, plane, triangleMesh, etc.) will be tree-shaken away.
+
+### Build flags
+
+Two parts come along with other shapes or with `updateWorld`, so selective registration cannot leave them out. If you know that your app never uses them, replace these globals with `false` using the `define` option of your bundler:
+
+| flag | what it removes | what changes |
+| --- | --- | --- |
+| `__CRASHCAT_SHAPE_CASTS__` | shape casts of every shape, and the continuous collision detection built on them | `castShape` finds nothing and handlers given to `setCastShapeFn` are not called. Bodies with `MotionQuality.LINEAR_CAST` move as `DISCRETE` ones. The character controller still stands, walks and stops at walls, but climbs no stairs, does not stick to the floor and passes through things at speed |
+| `__CRASHCAT_SPHERE_HANDLERS__` | the specialised handlers for a sphere against a box or a triangle mesh | nothing but speed: spheres still collide with both, on the slower path of all convex shapes |
+
+```ts
+// vite.config.ts
+export default defineConfig({
+    define: {
+        __CRASHCAT_SHAPE_CASTS__: 'false',
+        __CRASHCAT_SPHERE_HANDLERS__: 'false',
+    },
+});
+```
+
+In a build without shape casts, whatever needs one says so with a `console.warn`, once.
+
+The code is removed by bundlers that follow constants between statements, such as rolldown, rollup and vite in a minified build. In esbuild and Bun's bundler (`bun build`) the flags have the same effect on behaviour, but the code stays. Leave the flags out to keep everything.
 
 ## Common Mistakes
 

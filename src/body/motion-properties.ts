@@ -654,19 +654,33 @@ export function getWorldInverseInertia(
 
 /** Clamps linear velocity to the maximum allowed value */
 export function clampLinearVelocity(motionProperties: MotionProperties): void {
-    const len_sq = vec3.squaredLength(motionProperties.linearVelocity);
-    if (len_sq > motionProperties.maxLinearVelocity * motionProperties.maxLinearVelocity) {
-        vec3.normalize(motionProperties.linearVelocity, motionProperties.linearVelocity);
-        vec3.scale(motionProperties.linearVelocity, motionProperties.linearVelocity, motionProperties.maxLinearVelocity);
+    const velocity = motionProperties.linearVelocity;
+    const maxVelocity = motionProperties.maxLinearVelocity;
+    const x = velocity[0];
+    const y = velocity[1];
+    const z = velocity[2];
+    const lengthSq = x * x + y * y + z * z;
+    if (lengthSq > maxVelocity * maxVelocity) {
+        const invLength = 1 / Math.sqrt(lengthSq);
+        velocity[0] = x * invLength * maxVelocity;
+        velocity[1] = y * invLength * maxVelocity;
+        velocity[2] = z * invLength * maxVelocity;
     }
 }
 
 /** Clamps angular velocity to the maximum allowed value */
 export function clampAngularVelocity(motionProperties: MotionProperties): void {
-    const len_sq = vec3.squaredLength(motionProperties.angularVelocity);
-    if (len_sq > motionProperties.maxAngularVelocity * motionProperties.maxAngularVelocity) {
-        vec3.normalize(motionProperties.angularVelocity, motionProperties.angularVelocity);
-        vec3.scale(motionProperties.angularVelocity, motionProperties.angularVelocity, motionProperties.maxAngularVelocity);
+    const velocity = motionProperties.angularVelocity;
+    const maxVelocity = motionProperties.maxAngularVelocity;
+    const x = velocity[0];
+    const y = velocity[1];
+    const z = velocity[2];
+    const lengthSq = x * x + y * y + z * z;
+    if (lengthSq > maxVelocity * maxVelocity) {
+        const invLength = 1 / Math.sqrt(lengthSq);
+        velocity[0] = x * invLength * maxVelocity;
+        velocity[1] = y * invLength * maxVelocity;
+        velocity[2] = z * invLength * maxVelocity;
     }
 }
 
