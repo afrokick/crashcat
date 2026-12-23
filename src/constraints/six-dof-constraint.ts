@@ -467,8 +467,16 @@ export function create(world: World, settings: SixDOFConstraintSettings): SixDOF
     return constraint;
 }
 
-/** Remove a SixDOF constraint */
+/**
+ * Remove a SixDOF constraint.
+ *
+ * constraint objects are pooled: once a constraint is removed, by this or with either of its bodies, a reference to it is
+ * dead. removing a dead reference does nothing until a later `create` reuses the object, then it removes that new constraint.
+ * where a constraint can be removed elsewhere, keep its `id` and look it up with `get` first
+ */
 export function remove(world: World, constraint: SixDOFConstraint): void {
+    if (constraint._pooled) return;
+
     const pool = ensurePool<SixDOFConstraint>(world.constraints, ConstraintType.SIX_DOF);
     const bodies = world.bodies;
 
@@ -488,7 +496,7 @@ export function remove(world: World, constraint: SixDOFConstraint): void {
     pool.freeIndices.push(constraint.index);
 }
 
-/** Get SixDOF constraint by id */
+/** Get SixDOF constraint by id. undefined once that constraint is removed, also when its object is reused */
 export function get(world: World, id: ConstraintId): SixDOFConstraint | undefined {
     const pool = world.constraints.pools[ConstraintType.SIX_DOF] as ConstraintPool<SixDOFConstraint> | undefined;
     if (!pool) return undefined;

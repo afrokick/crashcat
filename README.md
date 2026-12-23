@@ -2038,6 +2038,30 @@ constraint.enabled = false;
 pointConstraint.remove(world, constraint);
 ```
 
+**⚠️ Storing references to constraints**
+
+Constraints are pooled like bodies. A constraint is removed by `remove`, and with either of its bodies by `rigidBody.remove`. From then on a reference to the constraint object is dead: the next `create` of the same type can reuse the object, and removing or changing it through the old reference affects the new constraint. Store `constraint.id` instead and look the constraint up with `get(world, id)`, which returns `undefined` for the id of a removed constraint.
+
+```ts
+// store the id, not the constraint
+const storedConstraintId = pointConstraint.create(world, {
+    bodyIdA: bodyA.id,
+    bodyIdB: bodyB.id,
+    pointA: [0, 4.5, 0],
+    pointB: [0, 3.5, 0],
+}).id;
+
+// removing a body removes its constraints
+rigidBody.remove(world, bodyB);
+
+// undefined, also after a new constraint reuses the object
+const constraintById = pointConstraint.get(world, storedConstraintId);
+
+if (constraintById) {
+    pointConstraint.remove(world, constraintById);
+}
+```
+
 ### Constraint Types
 
 crashcat supports the following constraint types:
