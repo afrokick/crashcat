@@ -398,18 +398,7 @@ function warmStartVelocity(constraint: DistanceConstraint, bodies: Bodies, warmS
 
     if (!bodyA || !bodyB || bodyA._pooled || bodyB._pooled) return;
 
-    const invMassA = bodyA.motionType === MotionType.DYNAMIC ? bodyA.motionProperties.invMass : 0;
-    const invMassB = bodyB.motionType === MotionType.DYNAMIC ? bodyB.motionProperties.invMass : 0;
-
-    axisConstraintPart.warmStart(
-        constraint.axisConstraint,
-        bodyA,
-        bodyB,
-        invMassA,
-        invMassB,
-        constraint.worldSpaceNormal,
-        warmStartImpulseRatio,
-    );
+    axisConstraintPart.warmStart(constraint.axisConstraint, bodyA, bodyB, constraint.worldSpaceNormal, warmStartImpulseRatio);
 }
 
 function solveVelocity(constraint: DistanceConstraint, bodies: Bodies, _deltaTime: number): boolean {

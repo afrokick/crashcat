@@ -176,12 +176,7 @@ function resetConstraint(constraint: SixDOFConstraint): void {
     constraint.enabled = true;
     constraint._sleeping = false;
     constraint._pooled = false;
-    pointConstraintPart.deactivate(constraint.pointConstraintPart);
-    rotationEulerConstraintPart.deactivate(constraint.rotationConstraintPart);
-    swingTwistConstraintPart.deactivate(constraint.swingTwistConstraintPart);
-    for (const part of constraint.translationConstraintPart) axisConstraintPart.deactivate(part);
-    for (const part of constraint.motorTranslationConstraintPart) axisConstraintPart.deactivate(part);
-    for (const part of constraint.motorRotationConstraintPart) angleConstraintPart.deactivate(part);
+    resetWarmStart(constraint);
 }
 
 /** Settings for creating a SixDOF constraint */
@@ -294,12 +289,7 @@ function updateFixedFreeAxis(constraint: SixDOFConstraint): void {
 
     // on change, deactivate all parts to reset warm starting
     if (oldFreeAxis !== constraint.freeAxis || oldFixedAxis !== constraint.fixedAxis) {
-        for (const part of constraint.translationConstraintPart) axisConstraintPart.deactivate(part);
-        pointConstraintPart.deactivate(constraint.pointConstraintPart);
-        swingTwistConstraintPart.deactivate(constraint.swingTwistConstraintPart);
-        rotationEulerConstraintPart.deactivate(constraint.rotationConstraintPart);
-        for (const part of constraint.motorTranslationConstraintPart) axisConstraintPart.deactivate(part);
-        for (const part of constraint.motorRotationConstraintPart) angleConstraintPart.deactivate(part);
+        resetWarmStart(constraint);
     }
 }
 
@@ -790,7 +780,14 @@ function setupVelocity(constraint: SixDOFConstraint, bodies: Bodies, deltaTime: 
 
             // Get target orientation along shortest path
             quat.copy(_setup_targetOrientation, constraint.targetOrientation);
-            if (quat.dot(_setup_q, _setup_targetOrientation) < 0) {
+            // written out, not quat.dot: where a call is not inlined, the fractional number it returns is a heap allocation
+            if (
+                _setup_q[0] * _setup_targetOrientation[0] +
+                    _setup_q[1] * _setup_targetOrientation[1] +
+                    _setup_q[2] * _setup_targetOrientation[2] +
+                    _setup_q[3] * _setup_targetOrientation[3] <
+                0
+            ) {
                 quat.scale(_setup_targetOrientation, _setup_targetOrientation, -1);
             }
 
@@ -915,9 +912,6 @@ function warmStartVelocity(constraint: SixDOFConstraint, bodies: Bodies, warmSta
     const bodyB = bodies.pool[constraint.bodyIndexB];
     if (!bodyA || !bodyB || bodyA._pooled || bodyB._pooled) return;
 
-    const invMassA = bodyA.motionType === MotionType.DYNAMIC ? bodyA.motionProperties.invMass : 0;
-    const invMassB = bodyB.motionType === MotionType.DYNAMIC ? bodyB.motionProperties.invMass : 0;
-
     // warm start translation motors
     if (constraint.translationMotorActive) {
         for (let i = 0; i < 3; i++) {
@@ -926,8 +920,6 @@ function warmStartVelocity(constraint: SixDOFConstraint, bodies: Bodies, warmSta
                     constraint.motorTranslationConstraintPart[i],
                     bodyA,
                     bodyB,
-                    invMassA,
-                    invMassB,
                     constraint.translationAxis[i],
                     warmStartRatio,
                 );
@@ -961,8 +953,6 @@ function warmStartVelocity(constraint: SixDOFConstraint, bodies: Bodies, warmSta
                     constraint.translationConstraintPart[i],
                     bodyA,
                     bodyB,
-                    invMassA,
-                    invMassB,
                     constraint.translationAxis[i],
                     warmStartRatio,
                 );
@@ -993,46 +983,42 @@ function resetWarmStart(constraint: SixDOFConstraint): void {
     }
 }
 
+const _solveVelocity_limits = [0.5, 0.5];
+
 function solveVelocity(constraint: SixDOFConstraint, bodies: Bodies, deltaTime: number): boolean {
     const bodyA = bodies.pool[constraint.bodyIndexA];
     const bodyB = bodies.pool[constraint.bodyIndexB];
     if (!bodyA || !bodyB || bodyA._pooled || bodyB._pooled) return false;
 
     let impulse = false;
+    const limits = _solveVelocity_limits;
 
     // solve translation motors
     if (constraint.translationMotorActive) {
         for (let i = 0; i < 3; i++) {
-            if (axisConstraintPart.isActive(constraint.motorTranslationConstraintPart[i])) {
+            const part = constraint.motorTranslationConstraintPart[i];
+            if (axisConstraintPart.isActive(part)) {
                 switch (constraint.motorState[i]) {
-                    case MotorState.OFF: {
+                    case MotorState.OFF:
                         // apply friction only
-                        const maxLambda = constraint.maxFriction[i] * deltaTime;
-                        impulse =
-                            axisConstraintPart.solveVelocityConstraint(
-                                constraint.motorTranslationConstraintPart[i],
-                                bodyA,
-                                bodyB,
-                                constraint.translationAxis[i],
-                                -maxLambda,
-                                maxLambda,
-                            ) || impulse;
+                        limits[1] = constraint.maxFriction[i] * deltaTime;
+                        limits[0] = -limits[1];
                         break;
-                    }
                     case MotorState.VELOCITY:
                     case MotorState.POSITION:
                     case MotorState.POSITION_AND_VELOCITY:
-                        impulse =
-                            axisConstraintPart.solveVelocityConstraint(
-                                constraint.motorTranslationConstraintPart[i],
-                                bodyA,
-                                bodyB,
-                                constraint.translationAxis[i],
-                                deltaTime * constraint.motorSettings[i].minForceLimit,
-                                deltaTime * constraint.motorSettings[i].maxForceLimit,
-                            ) || impulse;
+                        limits[0] = deltaTime * constraint.motorSettings[i].minForceLimit;
+                        limits[1] = deltaTime * constraint.motorSettings[i].maxForceLimit;
                         break;
                 }
+                impulse =
+                    axisConstraintPart.solveVelocityConstraintWithLimits(
+                        part,
+                        bodyA,
+                        bodyB,
+                        constraint.translationAxis[i],
+                        limits,
+                    ) || impulse;
             }
         }
     }
@@ -1077,20 +1063,19 @@ function solveVelocity(constraint: SixDOFConstraint, bodies: Bodies, deltaTime: 
         for (let i = 0; i < 3; i++) {
             if (axisConstraintPart.isActive(constraint.translationConstraintPart[i])) {
                 // a limited axis pushes only from the side it is limited on
-                let limitMin = -Infinity;
-                let limitMax = Infinity;
+                limits[0] = -Infinity;
+                limits[1] = Infinity;
                 if (!isFixedAxis(constraint, i as SixDOFAxis)) {
-                    if (constraint.displacement[i] <= constraint.limitMin[i]) limitMin = 0;
-                    else if (constraint.displacement[i] >= constraint.limitMax[i]) limitMax = 0;
+                    if (constraint.displacement[i] <= constraint.limitMin[i]) limits[0] = 0;
+                    else if (constraint.displacement[i] >= constraint.limitMax[i]) limits[1] = 0;
                 }
                 impulse =
-                    axisConstraintPart.solveVelocityConstraint(
+                    axisConstraintPart.solveVelocityConstraintWithLimits(
                         constraint.translationConstraintPart[i],
                         bodyA,
                         bodyB,
                         constraint.translationAxis[i],
-                        limitMin,
-                        limitMax,
+                        limits,
                     ) || impulse;
             }
         }
