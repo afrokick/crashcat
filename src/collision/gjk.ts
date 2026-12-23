@@ -938,6 +938,30 @@ export function gjkCastShape(
     convexRadiusB: number,
     maxLambda: number,
 ): void {
+    // split for the same reason as gjkClosestPoints
+    _gjkCastShape_limits[0] = tolerance;
+    _gjkCastShape_limits[1] = convexRadiusA;
+    _gjkCastShape_limits[2] = convexRadiusB;
+    _gjkCastShape_limits[3] = maxLambda;
+    gjkCastShapeWithLimits(out, transformAtoB, shapeASupport, shapeBSupport, displacement, _gjkCastShape_limits);
+}
+
+const _gjkCastShape_limits: number[] = [0.5, 0.5, 0.5, 0.5];
+
+/** {@link gjkCastShape} with its numbers in a list: tolerance, convex radius of A, convex radius of B and max lambda */
+export function gjkCastShapeWithLimits(
+    out: GjkCastShapeResult,
+    transformAtoB: Mat4,
+    shapeASupport: Support,
+    shapeBSupport: Support,
+    displacement: Vec3,
+    limits: number[],
+): void {
+    const tolerance = limits[0];
+    const convexRadiusA = limits[1];
+    const convexRadiusB = limits[2];
+    const maxLambda = limits[3];
+
     // calculate how close A and B (without their convex radius) need to be to each other in order for us to consider this a collision
     let squaredTolerance = tolerance * tolerance;
     const sumConvexRadius = convexRadiusA + convexRadiusB;

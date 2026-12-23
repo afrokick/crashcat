@@ -28,7 +28,17 @@ export * from './collision/collide-point-vs-shape';
 export * from './collision/collide-shape-vs-shape';
 export type { CollisionEstimationResult } from './collision/estimate-collision-response';
 export { createCollisionEstimationResult, estimateCollisionResponse } from './collision/estimate-collision-response';
-export * from './collision/gjk';
+export {
+    createGjkCastRayResult,
+    createGjkCastShapeResult,
+    createGjkClosestPoints,
+    type GjkCastRayResult,
+    type GjkCastShapeResult,
+    type GjkClosestPoints,
+    gjkCastRay,
+    gjkCastShape,
+    gjkClosestPoints,
+} from './collision/gjk';
 export * from './collision/narrowphase';
 export {
     createPenetrationDepth,

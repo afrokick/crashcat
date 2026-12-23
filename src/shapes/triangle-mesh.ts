@@ -15,6 +15,7 @@ import {
 } from '../collision/cast-ray-vs-shape';
 import {
     type CastShapeCollector,
+    type CastShapeHit,
     type CastShapeSettings,
     CastShapeStatus,
     createCastShapeHit,
@@ -23,13 +24,14 @@ import {
 import {
     createPreparedRay,
     createRayIntersectsTriangleResult,
+    createSweptBox,
     FLT_MIN,
     INITIAL_EARLY_OUT_FRACTION,
     preparedRayFractionToBox3,
     preparedRayIntersectsTriangle,
     prepareRay,
-    rayDistanceToBox3,
-    rayHitsBox3,
+    type SweptBox,
+    setSweptBoxDistance,
 } from '../collision/cast-utils';
 import { computeBarycentricCoordinates3d, createBarycentricCoordinatesResult } from '../collision/closest-points';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape';
@@ -44,11 +46,18 @@ import { createGjkCastShapeResult } from '../collision/gjk';
 import {
     createPenetrationDepth,
     PenetrationDepthStatus,
-    penetrationCastShape,
+    penetrationCastShapeWithLimits,
     stepSupportsEPA,
     stepSupportsGJK,
 } from '../collision/penetration';
-import { PLACEMENT_B, type Placements, placedCollideFn, readPlacement } from '../collision/placed-collide';
+import { placedCastFn, readDisplacement } from '../collision/placed-cast';
+import {
+    PLACEMENT_B,
+    PLACEMENT_DISPLACEMENT,
+    type Placements,
+    placedCollideFn,
+    readPlacement,
+} from '../collision/placed-collide';
 import {
     localPoint,
     localRay,
@@ -59,12 +68,14 @@ import {
 } from '../collision/placed-query';
 import { createSimplex } from '../collision/simplex';
 import { FEATURE_TO_ACTIVE_EDGES, rayCylinder, raySphereFromOrigin } from '../collision/sphere-triangle';
-import { createSupport, SupportFunctionMode, setTriangleSupport } from '../collision/support';
+import { createSupport, type Support, SupportFunctionMode, setTriangleSupport } from '../collision/support';
 import { createClosestPointOnTriangleResult, getClosestPointOnTriangle } from '../collision/triangle';
 import { assert } from '../utils/assert';
 import { isScaleInsideOut, transformFaceWithMat4RotationTranslation, transformFaceWithMat4Scale } from '../utils/face';
+import { materialWithIdInList, surfaceNormalWithIdInList } from './id-in-list';
 import {
     type CastRayVsShapeFn,
+    type CastShapeVsShapeFn,
     type CollidePointVsShapeFn,
     type CollideShapeVsShapeFn,
     defineShape,
@@ -177,9 +188,9 @@ export const def = /* @__PURE__ */ (() =>
     /* @__PURE__ */ defineShape<TriangleMeshShape>({
         type: ShapeType.TRIANGLE_MESH,
         computeMassProperties,
-        getSurfaceNormal,
+        getSurfaceNormal: surfaceNormalWithIdInList(getSurfaceNormalWithIdInList),
         getSupportingFace,
-        getMaterial,
+        getMaterial: materialWithIdInList(getMaterialWithIdInList),
         castRay: castRayVsTriangleMesh,
         collidePoint: collidePointVsTriangleMesh,
         register: () => {
@@ -209,15 +220,15 @@ function computeMassProperties(out: MassProperties, _shape: TriangleMeshShape): 
     mat4.identity(out.inertia);
 }
 
-function getMaterial(shape: TriangleMeshShape, subShapeId: number): number {
-    subShape.popIndex(_subShapeIdPopResult, subShapeId, shape.data.triangleCount);
+function getMaterialWithIdInList(shape: TriangleMeshShape, subShapeId: number[]): number {
+    subShape.popIndex(_subShapeIdPopResult, subShapeId[0], shape.data.triangleCount);
     const triangleIndex = _subShapeIdPopResult.value;
     assert(triangleIndex < shape.data.triangleCount, 'Invalid SubShapeID for TriangleMeshShape');
     return triangleMeshData.getMaterialId(shape.data, triangleIndex);
 }
 
-function getSurfaceNormal(ioResult: SurfaceNormalResult, shape: TriangleMeshShape, subShapeId: number): void {
-    subShape.popIndex(_subShapeIdPopResult, subShapeId, shape.data.triangleCount);
+function getSurfaceNormalWithIdInList(ioResult: SurfaceNormalResult, shape: TriangleMeshShape, subShapeId: number[]): void {
+    subShape.popIndex(_subShapeIdPopResult, subShapeId[0], shape.data.triangleCount);
     const triangleIndex = _subShapeIdPopResult.value;
 
     // if triangleIndex is a valid triangle index, return that triangle's normal
@@ -645,8 +656,66 @@ function transformPointAffine(out: Vec3, m: Mat4, p: Vec3): Vec3 {
 
 /* cast shape */
 
-const _castConvexVsTriangleMesh_castShapeHit = /* @__PURE__ */ createCastShapeHit();
-const _castConvexVsTriangleMesh_displacementInB = /* @__PURE__ */ vec3.create();
+/** what a cast through a mesh still needs after it has handed a hit to the collector */
+type MeshCastState = {
+    stackNodes: number[];
+    stackDist: number[];
+    /** the box of shape A and its movement, in the space of the bvh */
+    box: SweptBox;
+    displacementInB: Vec3;
+    scaleB: Vec3;
+    hit: CastShapeHit;
+
+    /** of a convex shape. see penetrationCastShapeWithLimits for the limits */
+    limits: number[];
+    supportA: Support;
+    scaleA: Vec3;
+    AtoB: Mat4;
+    BtoWorld: Mat4;
+    activeEdgeMovementDirection: Vec3;
+
+    /** of a sphere */
+    start: Vec3;
+    posB: Vec3;
+};
+
+function createMeshCastState(): MeshCastState {
+    return {
+        stackNodes: [],
+        stackDist: [0.5],
+        box: createSweptBox(),
+        displacementInB: vec3.create(),
+        scaleB: vec3.create(),
+        hit: createCastShapeHit(),
+        limits: [0.5, 0.5, 0.5, 0.5, 0.5],
+        supportA: createSupport(),
+        scaleA: vec3.create(),
+        AtoB: mat4.create(),
+        BtoWorld: mat4.create(),
+        activeEdgeMovementDirection: vec3.create(),
+        start: vec3.create(),
+        posB: vec3.create(),
+    };
+}
+
+// a collector may start a cast of its own when it gets a hit, so every depth of nesting has a state, made once
+const _meshCastStates: MeshCastState[] = [];
+let _meshCastDepth = 0;
+
+function getMeshCastState(): MeshCastState {
+    if (_meshCastDepth === _meshCastStates.length) _meshCastStates.push(createMeshCastState());
+    return _meshCastStates[_meshCastDepth];
+}
+
+function addMeshCastHit(collector: CastShapeCollector, hit: CastShapeHit): void {
+    _meshCastDepth++;
+    try {
+        collector.addHit(hit);
+    } finally {
+        _meshCastDepth--;
+    }
+}
+
 const _castConvexVsTriangleMesh_walkDisplacement = /* @__PURE__ */ vec3.create();
 const _castConvexVsTriangleMesh_triangleSupport = /* @__PURE__ */ createSupport();
 const _castConvexVsTriangleMesh_sweptAABB: Box3 = /* @__PURE__ */ box3.create();
@@ -660,7 +729,6 @@ const _castConvexVsTriangleMesh_inverseQuaternionB = /* @__PURE__ */ quat.create
 
 const _castConvexVsTriangleMesh_faceNormal = /* @__PURE__ */ vec3.create();
 
-const _castConvexVsTriangleMesh_activeEdgeMovementDirection = /* @__PURE__ */ vec3.create();
 const _castConvexVsTriangleMesh_triangleNormalForFix = /* @__PURE__ */ vec3.create();
 
 const _castConvexVsTriangleMesh_triangleA = /* @__PURE__ */ vec3.create();
@@ -676,60 +744,25 @@ const _castConvexVsTriangleMesh_penetrationDifference = /* @__PURE__ */ vec3.cre
 
 const _castConvexVsTriangleMesh_posA = /* @__PURE__ */ vec3.create();
 const _castConvexVsTriangleMesh_quatA = /* @__PURE__ */ quat.create();
-const _castConvexVsTriangleMesh_scaleA = /* @__PURE__ */ vec3.create();
 const _castConvexVsTriangleMesh_displacementA = /* @__PURE__ */ vec3.create();
 const _castConvexVsTriangleMesh_posB = /* @__PURE__ */ vec3.create();
 const _castConvexVsTriangleMesh_quatB = /* @__PURE__ */ quat.create();
-const _castConvexVsTriangleMesh_scaleB = /* @__PURE__ */ vec3.create();
 
-const _castConvexVsTriangleMesh_BtoWorld = /* @__PURE__ */ mat4.create();
-const _castConvexVsTriangleMesh_AtoB = /* @__PURE__ */ mat4.create();
 const _castConvexVsTriangleMesh_AtoWorld = /* @__PURE__ */ mat4.create();
 const _castConvexVsTriangleMesh_invBtoWorld = /* @__PURE__ */ mat4.create();
 const _castConvexVsTriangleMesh_AtoWorldAtContact = /* @__PURE__ */ mat4.create();
 
-const _castConvexVsTriangleMesh_stackNodes: number[] = [];
-const _castConvexVsTriangleMesh_stackDist: number[] = [];
-const _castConvexVsTriangleMesh_halfExtents = /* @__PURE__ */ vec3.create();
-const _castConvexVsTriangleMesh_expandedBounds = /* @__PURE__ */ box3.create();
-const _castConvexVsTriangleMesh_triExpandedBounds = /* @__PURE__ */ box3.create();
+/** results of the box tests of a cast through a mesh, read right after: a node's two children, or a triangle's aabb */
+const _castVsTriangleMesh_distances: number[] = [0.5, 0.5];
 
 const _castConvexVsTriangleMesh_subShapeIdBuilder = /* @__PURE__ */ subShape.builder();
 
-const _castConvexVsTriangleMesh_supportA = /* @__PURE__ */ createSupport();
-
-function castConvexVsTriangleMesh(
+function castConvexVsTriangleMeshPlaced(
     collector: CastShapeCollector,
     settings: CastShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    _subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
-    displacementAX: number,
-    displacementAY: number,
-    displacementAZ: number,
     shapeB: Shape,
-    _subShapeIdB: number,
-    _subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    p: Placements,
 ): void {
     const meshShape = shapeB as TriangleMeshShape;
 
@@ -741,13 +774,24 @@ function castConvexVsTriangleMesh(
         return;
     }
 
-    vec3.set(_castConvexVsTriangleMesh_posA, posAX, posAY, posAZ);
-    quat.set(_castConvexVsTriangleMesh_quatA, quatAX, quatAY, quatAZ, quatAW);
-    vec3.set(_castConvexVsTriangleMesh_scaleA, scaleAX, scaleAY, scaleAZ);
-    vec3.set(_castConvexVsTriangleMesh_displacementA, displacementAX, displacementAY, displacementAZ);
-    vec3.set(_castConvexVsTriangleMesh_posB, posBX, posBY, posBZ);
-    quat.set(_castConvexVsTriangleMesh_quatB, quatBX, quatBY, quatBZ, quatBW);
-    vec3.set(_castConvexVsTriangleMesh_scaleB, scaleBX, scaleBY, scaleBZ);
+    const state = getMeshCastState();
+    const stackNodes = state.stackNodes;
+    const stackDist = state.stackDist;
+    const displacementInB = state.displacementInB;
+    const scaleA = state.scaleA;
+    const scaleB = state.scaleB;
+    const movementHint = state.activeEdgeMovementDirection;
+    const castShapeHit = state.hit;
+
+    const subShapeIdA = p[0];
+    const subShapeIdB = p[PLACEMENT_B];
+    const subShapeIdBitsB = p[PLACEMENT_B + 1];
+    readPlacement(_castConvexVsTriangleMesh_posA, _castConvexVsTriangleMesh_quatA, scaleA, p, 0);
+    readPlacement(_castConvexVsTriangleMesh_posB, _castConvexVsTriangleMesh_quatB, scaleB, p, PLACEMENT_B);
+    readDisplacement(_castConvexVsTriangleMesh_displacementA, p);
+    const scaleBX = scaleB[0];
+    const scaleBY = scaleB[1];
+    const scaleBZ = scaleB[2];
 
     // transform A into B's local space (as castConvexVsConvex): rotation and translation only, A's
     // scale goes to its support
@@ -759,94 +803,85 @@ function castConvexVsTriangleMesh(
 
     // targetTransform = B's transform in world space
     const targetTransform = mat4.fromRotationTranslation(
-        _castConvexVsTriangleMesh_BtoWorld,
+        state.BtoWorld,
         _castConvexVsTriangleMesh_quatB,
         _castConvexVsTriangleMesh_posB,
     );
 
     // castTransform = targetTransform^-1 * transformA (A's transform in B's space)
     mat4.invert(_castConvexVsTriangleMesh_invBtoWorld, targetTransform);
-    const castTransform = mat4.multiply(_castConvexVsTriangleMesh_AtoB, _castConvexVsTriangleMesh_invBtoWorld, transformA);
+    const castTransform = mat4.multiply(state.AtoB, _castConvexVsTriangleMesh_invBtoWorld, transformA);
 
     // transform displacement to B's space using the inverse transform's rotation (3x3)
     // _castConvexVsTriangleMesh_invBtoWorld is already B's inverse transform
-    mat4.multiply3x3Vec(
-        _castConvexVsTriangleMesh_displacementInB,
-        _castConvexVsTriangleMesh_invBtoWorld,
-        _castConvexVsTriangleMesh_displacementA,
-    );
+    mat4.multiply3x3Vec(displacementInB, _castConvexVsTriangleMesh_invBtoWorld, _castConvexVsTriangleMesh_displacementA);
 
     // compute base AABB of shape A at t=0 in mesh local space, then into the unscaled space the bvh
     // is built in. the cast itself stays in scaled mesh space; the walk ray, half-extents and
     // displacement below are the unscaled-space copies
-    box3.scale(_castConvexVsTriangleMesh_sweptAABB, shapeA.aabb, _castConvexVsTriangleMesh_scaleA);
+    box3.scale(_castConvexVsTriangleMesh_sweptAABB, shapeA.aabb, scaleA);
     box3.transformMat4(_castConvexVsTriangleMesh_sweptAABB, _castConvexVsTriangleMesh_sweptAABB, castTransform);
-    divideBoxByScale(_castConvexVsTriangleMesh_sweptAABB, _castConvexVsTriangleMesh_scaleB);
+    divideBoxByScale(_castConvexVsTriangleMesh_sweptAABB, scaleB);
     vec3.set(
         _castConvexVsTriangleMesh_walkDisplacement,
-        _castConvexVsTriangleMesh_displacementInB[0] / scaleBX,
-        _castConvexVsTriangleMesh_displacementInB[1] / scaleBY,
-        _castConvexVsTriangleMesh_displacementInB[2] / scaleBZ,
+        displacementInB[0] / scaleBX,
+        displacementInB[1] / scaleBY,
+        displacementInB[2] / scaleBZ,
     );
 
     // determine if we want to use the actual shape or a shrunken shape with convex radius
     const supportMode = settings.useShrunkenShapeAndConvexRadius
         ? SupportFunctionMode.EXCLUDE_CONVEX_RADIUS
         : SupportFunctionMode.DEFAULT;
+    const extra = settings.extraConvexRadius;
 
     // get transformed support function for convex shape
-    // castTransform (passed to penetrationCastShape) folds A into B's space internally
-    const supportA = _castConvexVsTriangleMesh_supportA;
-    setShapeSupport(supportA, shapeA, supportMode, _castConvexVsTriangleMesh_scaleA);
+    // castTransform (passed to penetrationCastShapeWithLimits) folds A into B's space internally
+    const supportA = state.supportA;
+    setShapeSupport(supportA, shapeA, supportMode, scaleA);
+
+    // the numbers of the cast against each triangle, but for the max lambda
+    const limits = state.limits;
+    limits[0] = settings.collisionTolerance;
+    limits[1] = supportA.convexRadius + extra;
+    limits[2] = 0; // triangle has no convex radius
+    limits[4] = settings.penetrationTolerance;
 
     // determine if shape is inside out or not
-    const scaleSign = vec3.isScaleInsideOut(_castConvexVsTriangleMesh_scaleB) ? -1 : 1;
+    const scaleSign = vec3.isScaleInsideOut(scaleB) ? -1 : 1;
 
     // targetTransform is already B-to-world from above
     const mat4_BtoWorld = targetTransform;
 
     // the active edge movement hint in the mesh's local space
     quat.conjugate(_castConvexVsTriangleMesh_inverseQuaternionB, _castConvexVsTriangleMesh_quatB);
-    vec3.transformQuat(
-        _castConvexVsTriangleMesh_activeEdgeMovementDirection,
-        settings.activeEdgeMovementDirection,
-        _castConvexVsTriangleMesh_inverseQuaternionB,
-    );
+    vec3.transformQuat(movementHint, settings.activeEdgeMovementDirection, _castConvexVsTriangleMesh_inverseQuaternionB);
 
-    // compute centroid of base AABB
-    // cast ray: swept AABB center along the normalized displacement
-    const rayOriginX = (_castConvexVsTriangleMesh_sweptAABB[0] + _castConvexVsTriangleMesh_sweptAABB[3]) * 0.5;
-    const rayOriginY = (_castConvexVsTriangleMesh_sweptAABB[1] + _castConvexVsTriangleMesh_sweptAABB[4]) * 0.5;
-    const rayOriginZ = (_castConvexVsTriangleMesh_sweptAABB[2] + _castConvexVsTriangleMesh_sweptAABB[5]) * 0.5;
-
+    // the base AABB and its movement, for the tests against the boxes of nodes and triangles
     const rayLength = vec3.length(_castConvexVsTriangleMesh_walkDisplacement);
     const invRayLength = rayLength > 1e-10 ? 1 / rayLength : 0;
-    const rayDirX = _castConvexVsTriangleMesh_walkDisplacement[0] * invRayLength;
-    const rayDirY = _castConvexVsTriangleMesh_walkDisplacement[1] * invRayLength;
-    const rayDirZ = _castConvexVsTriangleMesh_walkDisplacement[2] * invRayLength;
-
-    // compute half-extents of the base AABB
-    // grown by the extra convex radius, in the unscaled space
-    const halfExtents = _castConvexVsTriangleMesh_halfExtents;
-    const extra = settings.extraConvexRadius;
-    halfExtents[0] =
-        (_castConvexVsTriangleMesh_sweptAABB[3] - _castConvexVsTriangleMesh_sweptAABB[0]) * 0.5 + extra / Math.abs(scaleBX);
-    halfExtents[1] =
-        (_castConvexVsTriangleMesh_sweptAABB[4] - _castConvexVsTriangleMesh_sweptAABB[1]) * 0.5 + extra / Math.abs(scaleBY);
-    halfExtents[2] =
-        (_castConvexVsTriangleMesh_sweptAABB[5] - _castConvexVsTriangleMesh_sweptAABB[2]) * 0.5 + extra / Math.abs(scaleBZ);
+    const box = state.box;
+    box[0] = (_castConvexVsTriangleMesh_sweptAABB[0] + _castConvexVsTriangleMesh_sweptAABB[3]) * 0.5;
+    box[1] = (_castConvexVsTriangleMesh_sweptAABB[1] + _castConvexVsTriangleMesh_sweptAABB[4]) * 0.5;
+    box[2] = (_castConvexVsTriangleMesh_sweptAABB[2] + _castConvexVsTriangleMesh_sweptAABB[5]) * 0.5;
+    box[3] = _castConvexVsTriangleMesh_walkDisplacement[0] * invRayLength;
+    box[4] = _castConvexVsTriangleMesh_walkDisplacement[1] * invRayLength;
+    box[5] = _castConvexVsTriangleMesh_walkDisplacement[2] * invRayLength;
+    // half extents grown by the extra convex radius, in the unscaled space
+    box[6] = (_castConvexVsTriangleMesh_sweptAABB[3] - _castConvexVsTriangleMesh_sweptAABB[0]) * 0.5 + extra / Math.abs(scaleBX);
+    box[7] = (_castConvexVsTriangleMesh_sweptAABB[4] - _castConvexVsTriangleMesh_sweptAABB[1]) * 0.5 + extra / Math.abs(scaleBY);
+    box[8] = (_castConvexVsTriangleMesh_sweptAABB[5] - _castConvexVsTriangleMesh_sweptAABB[2]) * 0.5 + extra / Math.abs(scaleBZ);
+    box[9] = rayLength;
 
     let stackSize = 0;
-    _castConvexVsTriangleMesh_stackNodes[stackSize] = 0;
-    _castConvexVsTriangleMesh_stackDist[stackSize] = 0; // root always visited
+    stackNodes[stackSize] = 0;
+    stackDist[stackSize] = 0; // root always visited
     stackSize++;
-
-    const expandedBounds = _castConvexVsTriangleMesh_expandedBounds;
 
     while (stackSize > 0) {
         stackSize--;
-        const nodeOffset = _castConvexVsTriangleMesh_stackNodes[stackSize];
-        const nodeDistance = _castConvexVsTriangleMesh_stackDist[stackSize];
+        const nodeOffset = stackNodes[stackSize];
+        const nodeDistance = stackDist[stackSize];
 
         // early out: if fraction to this node >= closest hit, skip it
         if (nodeDistance >= Math.max(FLT_MIN, collector.earlyOutFraction)) {
@@ -855,7 +890,7 @@ function castConvexVsTriangleMesh(
 
         // note: no need to test ray intersection here - we already proved the ray
         // intersects this node's expanded bounds when we computed the distance during push.
-        // if the ray didn't intersect, rayDistanceToBox3 would have returned Infinity
+        // if the ray didn't intersect, setSweptBoxDistance would have given Infinity
         // and we wouldn't have pushed this node onto the stack.
 
         if (bvh.nodeIsLeaf(buffer, nodeOffset)) {
@@ -867,34 +902,9 @@ function castConvexVsTriangleMesh(
             for (let i = 0; i < triCount; i++) {
                 const triangleIndex = triStart + i;
 
-                // triangle aabb (precomputed at build) expanded by the cast shape's half-extents
-                const aabbOffset = triangleIndex * 6;
-                const triBounds = _castConvexVsTriangleMesh_triExpandedBounds;
-                triBounds[0] = triangleAABBs[aabbOffset] - halfExtents[0];
-                triBounds[1] = triangleAABBs[aabbOffset + 1] - halfExtents[1];
-                triBounds[2] = triangleAABBs[aabbOffset + 2] - halfExtents[2];
-                triBounds[3] = triangleAABBs[aabbOffset + 3] + halfExtents[0];
-                triBounds[4] = triangleAABBs[aabbOffset + 4] + halfExtents[1];
-                triBounds[5] = triangleAABBs[aabbOffset + 5] + halfExtents[2];
-
-                // early out: ray x triangle expanded bounds
-                if (
-                    !rayHitsBox3(
-                        rayOriginX,
-                        rayOriginY,
-                        rayOriginZ,
-                        rayDirX,
-                        rayDirY,
-                        rayDirZ,
-                        rayLength,
-                        triBounds[0],
-                        triBounds[1],
-                        triBounds[2],
-                        triBounds[3],
-                        triBounds[4],
-                        triBounds[5],
-                    )
-                ) {
+                // early out: the moving box against the triangle's aabb (precomputed at build)
+                setSweptBoxDistance(_castVsTriangleMesh_distances, 0, box, triangleAABBs, triangleIndex * 6);
+                if (_castVsTriangleMesh_distances[0] === Infinity) {
                     continue;
                 }
 
@@ -913,21 +923,9 @@ function castConvexVsTriangleMesh(
                 );
 
                 // scale triangle
-                const a = vec3.mul(
-                    _castConvexVsTriangleMesh_triangleA,
-                    _castConvexVsTriangleMesh_getTriangleVertices_a,
-                    _castConvexVsTriangleMesh_scaleB,
-                );
-                const b = vec3.mul(
-                    _castConvexVsTriangleMesh_triangleB,
-                    _castConvexVsTriangleMesh_getTriangleVertices_b,
-                    _castConvexVsTriangleMesh_scaleB,
-                );
-                const c = vec3.mul(
-                    _castConvexVsTriangleMesh_triangleC,
-                    _castConvexVsTriangleMesh_getTriangleVertices_c,
-                    _castConvexVsTriangleMesh_scaleB,
-                );
+                const a = vec3.mul(_castConvexVsTriangleMesh_triangleA, _castConvexVsTriangleMesh_getTriangleVertices_a, scaleB);
+                const b = vec3.mul(_castConvexVsTriangleMesh_triangleB, _castConvexVsTriangleMesh_getTriangleVertices_b, scaleB);
+                const c = vec3.mul(_castConvexVsTriangleMesh_triangleC, _castConvexVsTriangleMesh_getTriangleVertices_c, scaleB);
 
                 // calculate scaled triangle normal
                 const normal = vec3.scale(
@@ -941,7 +939,7 @@ function castConvexVsTriangleMesh(
                 );
 
                 // backface check
-                const backFacing = vec3.dot(normal, _castConvexVsTriangleMesh_displacementInB) > 0;
+                const backFacing = vec3.dot(normal, displacementInB) > 0;
                 if (!settings.collideWithBackfacesTriangles && backFacing) {
                     continue;
                 }
@@ -951,17 +949,14 @@ function castConvexVsTriangleMesh(
 
                 // gjk shapecast with epa fallback for deep penetration
                 // castTransform already contains A in B's local space
-                penetrationCastShape(
+                limits[3] = collector.earlyOutFraction;
+                penetrationCastShapeWithLimits(
                     _castConvexVsTriangleMesh_gjkResult,
                     castTransform,
                     supportA,
                     _castConvexVsTriangleMesh_triangleSupport,
-                    _castConvexVsTriangleMesh_displacementInB,
-                    settings.collisionTolerance,
-                    settings.penetrationTolerance,
-                    supportA.convexRadius + settings.extraConvexRadius,
-                    0, // triangle has no convex radius
-                    collector.earlyOutFraction,
+                    displacementInB,
+                    limits,
                     settings.returnDeepestPoint,
                 );
 
@@ -1003,7 +998,7 @@ function castConvexVsTriangleMesh(
                         triangleActiveEdges,
                         _castConvexVsTriangleMesh_gjkResult.pointB,
                         _castConvexVsTriangleMesh_gjkResult.separatingAxis,
-                        _castConvexVsTriangleMesh_activeEdgeMovementDirection,
+                        movementHint,
                     );
 
                     vec3.copy(_castConvexVsTriangleMesh_gjkResult.separatingAxis, correctedAxis);
@@ -1022,26 +1017,23 @@ function castConvexVsTriangleMesh(
                 );
                 // transform direction (penetration axis) without translation
                 mat4.multiply3x3Vec(
-                    _castConvexVsTriangleMesh_castShapeHit.penetrationAxis,
+                    castShapeHit.penetrationAxis,
                     mat4_BtoWorld,
                     _castConvexVsTriangleMesh_gjkResult.separatingAxis,
                 );
 
                 // store hit info
-                _castConvexVsTriangleMesh_castShapeHit.status = CastShapeStatus.COLLIDING;
-                _castConvexVsTriangleMesh_castShapeHit.fraction = _castConvexVsTriangleMesh_gjkResult.lambda;
-                vec3.copy(_castConvexVsTriangleMesh_castShapeHit.pointA, _castConvexVsTriangleMesh_worldPointA);
-                vec3.copy(_castConvexVsTriangleMesh_castShapeHit.pointB, _castConvexVsTriangleMesh_worldPointB);
-                vec3.normalize(
-                    _castConvexVsTriangleMesh_castShapeHit.normal,
-                    _castConvexVsTriangleMesh_castShapeHit.penetrationAxis,
-                );
-                vec3.negate(_castConvexVsTriangleMesh_castShapeHit.normal, _castConvexVsTriangleMesh_castShapeHit.normal);
-                _castConvexVsTriangleMesh_castShapeHit.penetrationDepth = penetrationDepth;
-                _castConvexVsTriangleMesh_castShapeHit.subShapeIdA = subShapeIdA;
+                castShapeHit.status = CastShapeStatus.COLLIDING;
+                castShapeHit.fraction = _castConvexVsTriangleMesh_gjkResult.lambda;
+                vec3.copy(castShapeHit.pointA, _castConvexVsTriangleMesh_worldPointA);
+                vec3.copy(castShapeHit.pointB, _castConvexVsTriangleMesh_worldPointB);
+                vec3.normalize(castShapeHit.normal, castShapeHit.penetrationAxis);
+                vec3.negate(castShapeHit.normal, castShapeHit.normal);
+                castShapeHit.penetrationDepth = penetrationDepth;
+                castShapeHit.subShapeIdA = subShapeIdA;
 
-                _castConvexVsTriangleMesh_subShapeIdBuilder.value = _subShapeIdB;
-                _castConvexVsTriangleMesh_subShapeIdBuilder.currentBit = _subShapeIdBitsB;
+                _castConvexVsTriangleMesh_subShapeIdBuilder.value = subShapeIdB;
+                _castConvexVsTriangleMesh_subShapeIdBuilder.currentBit = subShapeIdBitsB;
                 subShape.pushIndex(
                     _castConvexVsTriangleMesh_subShapeIdBuilder,
                     _castConvexVsTriangleMesh_subShapeIdBuilder,
@@ -1049,8 +1041,8 @@ function castConvexVsTriangleMesh(
                     meshData.triangleCount,
                 );
 
-                _castConvexVsTriangleMesh_castShapeHit.subShapeIdB = _castConvexVsTriangleMesh_subShapeIdBuilder.value;
-                _castConvexVsTriangleMesh_castShapeHit.bodyIdB = collector.bodyIdB;
+                castShapeHit.subShapeIdB = _castConvexVsTriangleMesh_subShapeIdBuilder.value;
+                castShapeHit.bodyIdB = collector.bodyIdB;
 
                 // gather faces if requested
                 if (settings.collectFaces) {
@@ -1066,11 +1058,11 @@ function castConvexVsTriangleMesh(
                     // castTransform with translation += fraction * displacementInB
                     mat4.copy(_castConvexVsTriangleMesh_AtoWorldAtContact, castTransform);
                     _castConvexVsTriangleMesh_AtoWorldAtContact[12] +=
-                        _castConvexVsTriangleMesh_gjkResult.lambda * _castConvexVsTriangleMesh_displacementInB[0];
+                        _castConvexVsTriangleMesh_gjkResult.lambda * displacementInB[0];
                     _castConvexVsTriangleMesh_AtoWorldAtContact[13] +=
-                        _castConvexVsTriangleMesh_gjkResult.lambda * _castConvexVsTriangleMesh_displacementInB[1];
+                        _castConvexVsTriangleMesh_gjkResult.lambda * displacementInB[1];
                     _castConvexVsTriangleMesh_AtoWorldAtContact[14] +=
-                        _castConvexVsTriangleMesh_gjkResult.lambda * _castConvexVsTriangleMesh_displacementInB[2];
+                        _castConvexVsTriangleMesh_gjkResult.lambda * displacementInB[2];
 
                     // transform to world space: targetTransform * transformAAtContact
                     mat4.multiply(
@@ -1080,39 +1072,39 @@ function castConvexVsTriangleMesh(
                     );
 
                     getShapeSupportingFace(
-                        _castConvexVsTriangleMesh_castShapeHit.faceA,
+                        castShapeHit.faceA,
                         shapeA,
                         EMPTY_SUB_SHAPE_ID,
                         normalInA,
                         _castConvexVsTriangleMesh_AtoWorldAtContact,
-                        _castConvexVsTriangleMesh_scaleA,
+                        scaleA,
                     );
 
                     // face b: supporting face is the triangle vertices (already scaled and in B's local space),
                     // winding swapped when the scale turns the mesh inside out
                     const faceSecond = scaleSign < 0 ? c : b;
                     const faceThird = scaleSign < 0 ? b : c;
-                    _castConvexVsTriangleMesh_castShapeHit.faceB.numVertices = 3;
-                    _castConvexVsTriangleMesh_castShapeHit.faceB.vertices[0] = a[0];
-                    _castConvexVsTriangleMesh_castShapeHit.faceB.vertices[1] = a[1];
-                    _castConvexVsTriangleMesh_castShapeHit.faceB.vertices[2] = a[2];
-                    _castConvexVsTriangleMesh_castShapeHit.faceB.vertices[3] = faceSecond[0];
-                    _castConvexVsTriangleMesh_castShapeHit.faceB.vertices[4] = faceSecond[1];
-                    _castConvexVsTriangleMesh_castShapeHit.faceB.vertices[5] = faceSecond[2];
-                    _castConvexVsTriangleMesh_castShapeHit.faceB.vertices[6] = faceThird[0];
-                    _castConvexVsTriangleMesh_castShapeHit.faceB.vertices[7] = faceThird[1];
-                    _castConvexVsTriangleMesh_castShapeHit.faceB.vertices[8] = faceThird[2];
+                    castShapeHit.faceB.numVertices = 3;
+                    castShapeHit.faceB.vertices[0] = a[0];
+                    castShapeHit.faceB.vertices[1] = a[1];
+                    castShapeHit.faceB.vertices[2] = a[2];
+                    castShapeHit.faceB.vertices[3] = faceSecond[0];
+                    castShapeHit.faceB.vertices[4] = faceSecond[1];
+                    castShapeHit.faceB.vertices[5] = faceSecond[2];
+                    castShapeHit.faceB.vertices[6] = faceThird[0];
+                    castShapeHit.faceB.vertices[7] = faceThird[1];
+                    castShapeHit.faceB.vertices[8] = faceThird[2];
 
                     // transform to world space (rotation + translation only, no scale - vertices are already scaled)
-                    transformFaceWithMat4RotationTranslation(_castConvexVsTriangleMesh_castShapeHit.faceB, mat4_BtoWorld);
+                    transformFaceWithMat4RotationTranslation(castShapeHit.faceB, mat4_BtoWorld);
                 } else {
                     // clear faces
-                    _castConvexVsTriangleMesh_castShapeHit.faceA.numVertices = 0;
-                    _castConvexVsTriangleMesh_castShapeHit.faceB.numVertices = 0;
+                    castShapeHit.faceA.numVertices = 0;
+                    castShapeHit.faceB.numVertices = 0;
                 }
 
                 // add hit
-                collector.addHit(_castConvexVsTriangleMesh_castShapeHit);
+                addMeshCastHit(collector, castShapeHit);
             }
         } else {
             // internal node: compute distances to both children and sort by distance
@@ -1120,55 +1112,10 @@ function castConvexVsTriangleMesh(
             const leftOffset = bvh.nodeLeft(nodeOffset);
             const rightOffset = bvh.nodeRight(buffer, nodeOffset);
 
-            // expanded bounds for left child
-            expandedBounds[0] = buffer[leftOffset + bvh.NODE_MIN_X] - halfExtents[0];
-            expandedBounds[1] = buffer[leftOffset + bvh.NODE_MIN_Y] - halfExtents[1];
-            expandedBounds[2] = buffer[leftOffset + bvh.NODE_MIN_Z] - halfExtents[2];
-            expandedBounds[3] = buffer[leftOffset + bvh.NODE_MAX_X] + halfExtents[0];
-            expandedBounds[4] = buffer[leftOffset + bvh.NODE_MAX_Y] + halfExtents[1];
-            expandedBounds[5] = buffer[leftOffset + bvh.NODE_MAX_Z] + halfExtents[2];
-
-            // get distance
-            const leftDist = rayDistanceToBox3(
-                rayOriginX,
-                rayOriginY,
-                rayOriginZ,
-                rayDirX,
-                rayDirY,
-                rayDirZ,
-                rayLength,
-                expandedBounds[0],
-                expandedBounds[1],
-                expandedBounds[2],
-                expandedBounds[3],
-                expandedBounds[4],
-                expandedBounds[5],
-            );
-
-            // expanded bounds for right child
-            expandedBounds[0] = buffer[rightOffset + bvh.NODE_MIN_X] - halfExtents[0];
-            expandedBounds[1] = buffer[rightOffset + bvh.NODE_MIN_Y] - halfExtents[1];
-            expandedBounds[2] = buffer[rightOffset + bvh.NODE_MIN_Z] - halfExtents[2];
-            expandedBounds[3] = buffer[rightOffset + bvh.NODE_MAX_X] + halfExtents[0];
-            expandedBounds[4] = buffer[rightOffset + bvh.NODE_MAX_Y] + halfExtents[1];
-            expandedBounds[5] = buffer[rightOffset + bvh.NODE_MAX_Z] + halfExtents[2];
-
-            // get distance
-            const rightDist = rayDistanceToBox3(
-                rayOriginX,
-                rayOriginY,
-                rayOriginZ,
-                rayDirX,
-                rayDirY,
-                rayDirZ,
-                rayLength,
-                expandedBounds[0],
-                expandedBounds[1],
-                expandedBounds[2],
-                expandedBounds[3],
-                expandedBounds[4],
-                expandedBounds[5],
-            );
+            setSweptBoxDistance(_castVsTriangleMesh_distances, 0, box, buffer, leftOffset);
+            setSweptBoxDistance(_castVsTriangleMesh_distances, 1, box, buffer, rightOffset);
+            const leftDist = _castVsTriangleMesh_distances[0];
+            const rightDist = _castVsTriangleMesh_distances[1];
 
             // floored at FLT_MIN so nodes the cast starts inside survive a hit at fraction 0
             const positiveEarlyOut = Math.max(FLT_MIN, collector.earlyOutFraction);
@@ -1177,31 +1124,33 @@ function castConvexVsTriangleMesh(
             if (leftDist <= rightDist) {
                 // left is closer or equal - push right first
                 if (rightDist < positiveEarlyOut) {
-                    _castConvexVsTriangleMesh_stackNodes[stackSize] = rightOffset;
-                    _castConvexVsTriangleMesh_stackDist[stackSize] = rightDist;
+                    stackNodes[stackSize] = rightOffset;
+                    stackDist[stackSize] = rightDist;
                     stackSize++;
                 }
                 if (leftDist < positiveEarlyOut) {
-                    _castConvexVsTriangleMesh_stackNodes[stackSize] = leftOffset;
-                    _castConvexVsTriangleMesh_stackDist[stackSize] = leftDist;
+                    stackNodes[stackSize] = leftOffset;
+                    stackDist[stackSize] = leftDist;
                     stackSize++;
                 }
             } else {
                 // right is closer - push left first
                 if (leftDist < positiveEarlyOut) {
-                    _castConvexVsTriangleMesh_stackNodes[stackSize] = leftOffset;
-                    _castConvexVsTriangleMesh_stackDist[stackSize] = leftDist;
+                    stackNodes[stackSize] = leftOffset;
+                    stackDist[stackSize] = leftDist;
                     stackSize++;
                 }
                 if (rightDist < positiveEarlyOut) {
-                    _castConvexVsTriangleMesh_stackNodes[stackSize] = rightOffset;
-                    _castConvexVsTriangleMesh_stackDist[stackSize] = rightDist;
+                    stackNodes[stackSize] = rightOffset;
+                    stackDist[stackSize] = rightDist;
                     stackSize++;
                 }
             }
         }
     }
 }
+
+const castConvexVsTriangleMesh: CastShapeVsShapeFn = /* @__PURE__ */ placedCastFn(castConvexVsTriangleMeshPlaced);
 
 const castTriangleMeshVsConvex = /* @__PURE__ */ reversedCastShapeVsShape(castConvexVsTriangleMesh);
 
@@ -2113,14 +2062,7 @@ const collideTriangleMeshVsSphere = /* @__PURE__ */ reversedCollideShapeVsShape(
 
 /* cast sphere vs triangle mesh */
 
-const _castSphereVsTriangleMesh_start = /* @__PURE__ */ vec3.create();
-const _castSphereVsTriangleMesh_direction = /* @__PURE__ */ vec3.create();
 const _castSphereVsTriangleMesh_walkDisplacement = /* @__PURE__ */ vec3.create();
-const _castSphereVsTriangleMesh_posB = /* @__PURE__ */ vec3.create();
-const _castSphereVsTriangleMesh_scaleB = /* @__PURE__ */ vec3.create();
-const _castSphereVsTriangleMesh_expandedBounds = /* @__PURE__ */ box3.create();
-const _castSphereVsTriangleMesh_stackNodes: number[] = [];
-const _castSphereVsTriangleMesh_stackDist: number[] = [];
 const _castSphereVsTriangleMesh_v0 = /* @__PURE__ */ vec3.create();
 const _castSphereVsTriangleMesh_v1 = /* @__PURE__ */ vec3.create();
 const _castSphereVsTriangleMesh_v2 = /* @__PURE__ */ vec3.create();
@@ -2134,7 +2076,6 @@ const _castSphereVsTriangleMesh_edge1 = /* @__PURE__ */ vec3.create();
 const _castSphereVsTriangleMesh_edge2 = /* @__PURE__ */ vec3.create();
 const _castSphereVsTriangleMesh_triangleNormal = /* @__PURE__ */ vec3.create();
 const _castSphereVsTriangleMesh_closestPointResult = /* @__PURE__ */ createClosestPointOnTriangleResult();
-const _castSphereVsTriangleMesh_hit = /* @__PURE__ */ createCastShapeHit();
 const _castSphereVsTriangleMesh_subShapeIdBuilder = /* @__PURE__ */ subShape.builder();
 const _castSphereVsTriangleMesh_origin = /* @__PURE__ */ vec3.create();
 const _castSphereVsTriangleMesh_triangleNormalForFix = /* @__PURE__ */ vec3.create();
@@ -2164,6 +2105,7 @@ function castSphereVsTriangleMeshAddHit(
     subShapeIdA: number,
     subShapeIdB: number,
     subShapeIdBitsB: number,
+    hit: CastShapeHit,
     start: Vec3,
     posB: Vec3,
     m0: number,
@@ -2215,7 +2157,6 @@ function castSphereVsTriangleMeshAddHit(
     }
 
     // transform to world space
-    const hit = _castSphereVsTriangleMesh_hit;
 
     const pointAX = start[0] + contactPointA[0];
     const pointAY = start[1] + contactPointA[1];
@@ -2261,45 +2202,19 @@ function castSphereVsTriangleMeshAddHit(
     hit.faceA.numVertices = 0; // sphere has no face
     hit.faceB.numVertices = 0; // don't collect faces for swept tests
 
-    collector.addHit(hit);
+    addMeshCastHit(collector, hit);
 }
 
 /**
  * Specialized cast function for sphere vs triangle mesh.
  * Direct geometric tests instead of GJK for 3-5x performance improvement.
  */
-function castSphereVsTriangleMesh(
+function castSphereVsTriangleMeshPlaced(
     collector: CastShapeCollector,
     settings: CastShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    _subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    _quatAX: number,
-    _quatAY: number,
-    _quatAZ: number,
-    _quatAW: number,
-    scaleAX: number,
-    _scaleAY: number,
-    _scaleAZ: number,
-    displacementAX: number,
-    displacementAY: number,
-    displacementAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    p: Placements,
 ): void {
     const sphereShape = shapeA as SphereShape;
     const meshShape = shapeB as TriangleMeshShape;
@@ -2311,12 +2226,37 @@ function castSphereVsTriangleMesh(
         return;
     }
 
+    const state = getMeshCastState();
+    const stackNodes = state.stackNodes;
+    const stackDist = state.stackDist;
+
+    const subShapeIdA = p[0];
+    const posAX = p[2];
+    const posAY = p[3];
+    const posAZ = p[4];
+    const scaleAX = p[9];
+    const subShapeIdB = p[PLACEMENT_B];
+    const subShapeIdBitsB = p[PLACEMENT_B + 1];
+    const posBX = p[PLACEMENT_B + 2];
+    const posBY = p[PLACEMENT_B + 3];
+    const posBZ = p[PLACEMENT_B + 4];
+    const quatBX = p[PLACEMENT_B + 5];
+    const quatBY = p[PLACEMENT_B + 6];
+    const quatBZ = p[PLACEMENT_B + 7];
+    const quatBW = p[PLACEMENT_B + 8];
+    const scaleBX = p[PLACEMENT_B + 9];
+    const scaleBY = p[PLACEMENT_B + 10];
+    const scaleBZ = p[PLACEMENT_B + 11];
+    const displacementAX = p[PLACEMENT_DISPLACEMENT];
+    const displacementAY = p[PLACEMENT_DISPLACEMENT + 1];
+    const displacementAZ = p[PLACEMENT_DISPLACEMENT + 2];
+
     // calculate scaled sphere radius (assuming uniform scale)
     const sphereRadius = Math.abs(scaleAX) * sphereShape.radius + settings.extraConvexRadius;
 
     // setup sphere sweep in mesh local space
-    const posB = vec3.set(_castSphereVsTriangleMesh_posB, posBX, posBY, posBZ);
-    const scaleB = vec3.set(_castSphereVsTriangleMesh_scaleB, scaleBX, scaleBY, scaleBZ);
+    const posB = vec3.set(state.posB, posBX, posBY, posBZ);
+    const scaleB = vec3.set(state.scaleB, scaleBX, scaleBY, scaleBZ);
 
     // mesh rotation as a basis, held for the whole cast; the inverse is the transpose
     const x2 = quatBX + quatBX;
@@ -2342,7 +2282,7 @@ function castSphereVsTriangleMesh(
     const m10 = 1 - xx - yy;
 
     // sphere start and displacement into mesh-local, through the transposed basis
-    const start = _castSphereVsTriangleMesh_start;
+    const start = state.start;
     const startOffsetX = posAX - posBX;
     const startOffsetY = posAY - posBY;
     const startOffsetZ = posAZ - posBZ;
@@ -2350,7 +2290,7 @@ function castSphereVsTriangleMesh(
     start[1] = m4 * startOffsetX + m5 * startOffsetY + m6 * startOffsetZ;
     start[2] = m8 * startOffsetX + m9 * startOffsetY + m10 * startOffsetZ;
 
-    const direction = _castSphereVsTriangleMesh_direction;
+    const direction = state.displacementInB;
     direction[0] = m0 * displacementAX + m1 * displacementAY + m2 * displacementAZ;
     direction[1] = m4 * displacementAX + m5 * displacementAY + m6 * displacementAZ;
     direction[2] = m8 * displacementAX + m9 * displacementAY + m10 * displacementAZ;
@@ -2363,9 +2303,6 @@ function castSphereVsTriangleMesh(
     // radius, children pushed nearest-on-top and pruned against the early-out fraction
     // cast ray: sphere start along the normalized displacement, in the unscaled space the bvh is
     // built in; the sweep itself stays in scaled mesh space below
-    const rayOriginX = start[0] / scaleBX;
-    const rayOriginY = start[1] / scaleBY;
-    const rayOriginZ = start[2] / scaleBZ;
     const walkDisplacement = vec3.set(
         _castSphereVsTriangleMesh_walkDisplacement,
         direction[0] / scaleBX,
@@ -2374,24 +2311,27 @@ function castSphereVsTriangleMesh(
     );
     const rayLength = vec3.length(walkDisplacement);
     const invRayLength = rayLength > 1e-10 ? 1 / rayLength : 0;
-    const rayDirX = walkDisplacement[0] * invRayLength;
-    const rayDirY = walkDisplacement[1] * invRayLength;
-    const rayDirZ = walkDisplacement[2] * invRayLength;
-    const walkRadiusX = sphereRadius / Math.abs(scaleBX);
-    const walkRadiusY = sphereRadius / Math.abs(scaleBY);
-    const walkRadiusZ = sphereRadius / Math.abs(scaleBZ);
+    const box = state.box;
+    box[0] = start[0] / scaleBX;
+    box[1] = start[1] / scaleBY;
+    box[2] = start[2] / scaleBZ;
+    box[3] = walkDisplacement[0] * invRayLength;
+    box[4] = walkDisplacement[1] * invRayLength;
+    box[5] = walkDisplacement[2] * invRayLength;
+    box[6] = sphereRadius / Math.abs(scaleBX);
+    box[7] = sphereRadius / Math.abs(scaleBY);
+    box[8] = sphereRadius / Math.abs(scaleBZ);
+    box[9] = rayLength;
 
     let stackSize = 0;
-    _castSphereVsTriangleMesh_stackNodes[stackSize] = 0;
-    _castSphereVsTriangleMesh_stackDist[stackSize] = 0; // root always visited
+    stackNodes[stackSize] = 0;
+    stackDist[stackSize] = 0; // root always visited
     stackSize++;
-
-    const expandedBounds = _castSphereVsTriangleMesh_expandedBounds;
 
     while (stackSize > 0) {
         stackSize--;
-        const nodeOffset = _castSphereVsTriangleMesh_stackNodes[stackSize];
-        const nodeDistance = _castSphereVsTriangleMesh_stackDist[stackSize];
+        const nodeOffset = stackNodes[stackSize];
+        const nodeDistance = stackDist[stackSize];
 
         // early out: if fraction to this node >= closest hit, skip it
         if (nodeDistance >= Math.max(FLT_MIN, collector.earlyOutFraction)) {
@@ -2488,6 +2428,7 @@ function castSphereVsTriangleMesh(
                             subShapeIdA,
                             subShapeIdB,
                             subShapeIdBitsB,
+                            state.hit,
                             start,
                             posB,
                             m0,
@@ -2559,6 +2500,7 @@ function castSphereVsTriangleMesh(
                                     subShapeIdA,
                                     subShapeIdB,
                                     subShapeIdBitsB,
+                                    state.hit,
                                     start,
                                     posB,
                                     m0,
@@ -2637,6 +2579,7 @@ function castSphereVsTriangleMesh(
                         subShapeIdA,
                         subShapeIdB,
                         subShapeIdBitsB,
+                        state.hit,
                         start,
                         posB,
                         m0,
@@ -2668,51 +2611,10 @@ function castSphereVsTriangleMesh(
             const leftOffset = bvh.nodeLeft(nodeOffset);
             const rightOffset = bvh.nodeRight(buffer, nodeOffset);
 
-            expandedBounds[0] = buffer[leftOffset + bvh.NODE_MIN_X] - walkRadiusX;
-            expandedBounds[1] = buffer[leftOffset + bvh.NODE_MIN_Y] - walkRadiusY;
-            expandedBounds[2] = buffer[leftOffset + bvh.NODE_MIN_Z] - walkRadiusZ;
-            expandedBounds[3] = buffer[leftOffset + bvh.NODE_MAX_X] + walkRadiusX;
-            expandedBounds[4] = buffer[leftOffset + bvh.NODE_MAX_Y] + walkRadiusY;
-            expandedBounds[5] = buffer[leftOffset + bvh.NODE_MAX_Z] + walkRadiusZ;
-
-            const leftDist = rayDistanceToBox3(
-                rayOriginX,
-                rayOriginY,
-                rayOriginZ,
-                rayDirX,
-                rayDirY,
-                rayDirZ,
-                rayLength,
-                expandedBounds[0],
-                expandedBounds[1],
-                expandedBounds[2],
-                expandedBounds[3],
-                expandedBounds[4],
-                expandedBounds[5],
-            );
-
-            expandedBounds[0] = buffer[rightOffset + bvh.NODE_MIN_X] - walkRadiusX;
-            expandedBounds[1] = buffer[rightOffset + bvh.NODE_MIN_Y] - walkRadiusY;
-            expandedBounds[2] = buffer[rightOffset + bvh.NODE_MIN_Z] - walkRadiusZ;
-            expandedBounds[3] = buffer[rightOffset + bvh.NODE_MAX_X] + walkRadiusX;
-            expandedBounds[4] = buffer[rightOffset + bvh.NODE_MAX_Y] + walkRadiusY;
-            expandedBounds[5] = buffer[rightOffset + bvh.NODE_MAX_Z] + walkRadiusZ;
-
-            const rightDist = rayDistanceToBox3(
-                rayOriginX,
-                rayOriginY,
-                rayOriginZ,
-                rayDirX,
-                rayDirY,
-                rayDirZ,
-                rayLength,
-                expandedBounds[0],
-                expandedBounds[1],
-                expandedBounds[2],
-                expandedBounds[3],
-                expandedBounds[4],
-                expandedBounds[5],
-            );
+            setSweptBoxDistance(_castVsTriangleMesh_distances, 0, box, buffer, leftOffset);
+            setSweptBoxDistance(_castVsTriangleMesh_distances, 1, box, buffer, rightOffset);
+            const leftDist = _castVsTriangleMesh_distances[0];
+            const rightDist = _castVsTriangleMesh_distances[1];
 
             // floored at FLT_MIN so nodes the cast starts inside survive a hit at fraction 0
             const positiveEarlyOut = Math.max(FLT_MIN, collector.earlyOutFraction);
@@ -2720,29 +2622,31 @@ function castSphereVsTriangleMesh(
             // sort: push farther child first (so closer child is on top of stack), lifo traversal
             if (leftDist <= rightDist) {
                 if (rightDist < positiveEarlyOut) {
-                    _castSphereVsTriangleMesh_stackNodes[stackSize] = rightOffset;
-                    _castSphereVsTriangleMesh_stackDist[stackSize] = rightDist;
+                    stackNodes[stackSize] = rightOffset;
+                    stackDist[stackSize] = rightDist;
                     stackSize++;
                 }
                 if (leftDist < positiveEarlyOut) {
-                    _castSphereVsTriangleMesh_stackNodes[stackSize] = leftOffset;
-                    _castSphereVsTriangleMesh_stackDist[stackSize] = leftDist;
+                    stackNodes[stackSize] = leftOffset;
+                    stackDist[stackSize] = leftDist;
                     stackSize++;
                 }
             } else {
                 if (leftDist < positiveEarlyOut) {
-                    _castSphereVsTriangleMesh_stackNodes[stackSize] = leftOffset;
-                    _castSphereVsTriangleMesh_stackDist[stackSize] = leftDist;
+                    stackNodes[stackSize] = leftOffset;
+                    stackDist[stackSize] = leftDist;
                     stackSize++;
                 }
                 if (rightDist < positiveEarlyOut) {
-                    _castSphereVsTriangleMesh_stackNodes[stackSize] = rightOffset;
-                    _castSphereVsTriangleMesh_stackDist[stackSize] = rightDist;
+                    stackNodes[stackSize] = rightOffset;
+                    stackDist[stackSize] = rightDist;
                     stackSize++;
                 }
             }
         }
     }
 }
+
+const castSphereVsTriangleMesh: CastShapeVsShapeFn = /* @__PURE__ */ placedCastFn(castSphereVsTriangleMeshPlaced);
 
 const castTriangleMeshVsSphere = /* @__PURE__ */ reversedCastShapeVsShape(castSphereVsTriangleMesh);

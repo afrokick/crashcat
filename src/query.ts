@@ -1,19 +1,21 @@
 import { mat4, type Quat, quat, type Vec3, vec3 } from 'math';
 import { box3 } from 'math/shapes';
 import type { RigidBody } from './body/rigid-body';
-import { EMPTY_SUB_SHAPE_ID } from './body/sub-shape';
 import * as broadphase from './broadphase/broadphase';
 import { SHAPE_CASTS, warnWithoutCasts } from './build-flags';
 import { FLT_MIN } from './collision/cast-utils';
 import { collidePlacedWithInternalEdgeRemoval } from './collision/internal-edge-removing-collector';
-import type { CastRayCollector, CastRaySettings, CollidePointCollector, CollidePointSettings } from './collision/narrowphase';
-import {
-    type CastShapeCollector,
-    type CastShapeSettings,
-    type CollideShapeCollector,
-    type CollideShapeSettings,
-    castShapeVsShape,
+import type {
+    CastRayCollector,
+    CastRaySettings,
+    CastShapeCollector,
+    CastShapeSettings,
+    CollidePointCollector,
+    CollidePointSettings,
+    CollideShapeCollector,
+    CollideShapeSettings,
 } from './collision/narrowphase';
+import { castPlaced } from './collision/placed-cast';
 import { collidePlaced, placeShapeAndBody } from './collision/placed-collide';
 import { castPlacedRay, collidePlacedPoint, PLACED_RAY_LENGTH, placePoint, placeRay } from './collision/placed-query';
 import type { Filter } from './filter';
@@ -91,11 +93,11 @@ export function castRay(
     }
 }
 
-const _castShape_aabb = /* @__PURE__ */ box3.create();
 const _castShape_mat4 = /* @__PURE__ */ mat4.create();
 
 const CastShapeBodyVisitor = {
     shouldExit: false,
+    bounds: box3.create(),
     earlyOutFraction: 0,
     collector: null! as CastShapeCollector,
     settings: null! as CastShapeSettings,
@@ -111,39 +113,7 @@ const CastShapeBodyVisitor = {
 
         collector.bodyIdB = body.id;
 
-        castShapeVsShape(
-            collector,
-            settings,
-            shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            position[0],
-            position[1],
-            position[2],
-            quaternion[0],
-            quaternion[1],
-            quaternion[2],
-            quaternion[3],
-            scale[0],
-            scale[1],
-            scale[2],
-            displacement[0],
-            displacement[1],
-            displacement[2],
-            body.shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            body.position[0],
-            body.position[1],
-            body.position[2],
-            body.quaternion[0],
-            body.quaternion[1],
-            body.quaternion[2],
-            body.quaternion[3],
-            1,
-            1,
-            1,
-        );
+        castPlaced(collector, settings, shape, body.shape, displacement, placeShapeAndBody(position, quaternion, scale, body));
 
         this.shouldExit = collector.shouldEarlyOut();
         // positive early-out fraction so castAABB can prune nodes past the closest impact so far; floored
@@ -206,16 +176,11 @@ export function castShape(
         return;
     }
 
-    const aabb = box3.copy(_castShape_aabb, shape.aabb);
-    const mat = mat4.fromRotationTranslationScale(_castShape_mat4, quaternion, position, scale);
-    box3.transformMat4(aabb, aabb, mat);
-    // grown by the extra convex radius the shape is cast with
-    box3.expandByMargin(aabb, aabb, settings.extraConvexRadius);
-
     if (_castShape_depth === _castShape_visitors.length) {
         _castShape_visitors.push({
             ...CastShapeBodyVisitor,
             shouldExit: false,
+            bounds: box3.create(),
             position: vec3.create(),
             quaternion: quat.create(),
             scale: vec3.create(),
@@ -224,6 +189,13 @@ export function castShape(
     }
     const visitor = _castShape_visitors[_castShape_depth];
     visitor.set(collector, settings, shape, position, quaternion, scale, displacement);
+
+    // kept with the visitor: the next broadphase layer is searched with it after a hit started a cast of its own
+    const aabb = box3.copy(visitor.bounds, shape.aabb);
+    const mat = mat4.fromRotationTranslationScale(_castShape_mat4, quaternion, position, scale);
+    box3.transformMat4(aabb, aabb, mat);
+    // grown by the extra convex radius the shape is cast with
+    box3.expandByMargin(aabb, aabb, settings.extraConvexRadius);
 
     _castShape_depth++;
     try {

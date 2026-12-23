@@ -13,7 +13,15 @@
 import { type Vec3, vec3 } from 'math';
 import { type Box3, box3 } from 'math/shapes';
 import type { RigidBody } from '../body/rigid-body';
-import { createPreparedRay, type PreparedRay, prepareRay, safeReciprocal } from '../collision/cast-utils';
+import {
+    createPreparedRay,
+    createSweptBox,
+    type PreparedRay,
+    prepareRay,
+    type SweptBox,
+    safeReciprocal,
+    setSweptBoxDistance,
+} from '../collision/cast-utils';
 import type { Filter } from '../filter';
 import * as filter from '../filter';
 import type { World } from '../world';
@@ -64,8 +72,8 @@ type CastState = {
     stackDist: number[];
     /** the ray of castRay, or the center of the box of castAABB with the displacement as its ray */
     ray: PreparedRay;
-    /** castAABB: origin, direction, half extents of the box and length. see castDistanceToNode */
-    box: number[];
+    /** castAABB: the box and its movement */
+    box: SweptBox;
 };
 
 function createCastState(): CastState {
@@ -73,7 +81,7 @@ function createCastState(): CastState {
         stackNode: [],
         stackDist: [0.5],
         ray: createPreparedRay(),
-        box: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+        box: createSweptBox(),
     };
 }
 
@@ -1330,51 +1338,6 @@ function traverseRay(world: World, dbvt: DBVT, state: CastState, queryFilter: Fi
 
 const _castAABB_expandedAABB = /* @__PURE__ */ box3.create();
 
-/**
- * {@link rayDistanceToBox3} of a box cast against the node bounds at bounds[base], expanded by the half extents of the box,
- * into out[index]. the numbers go through lists: v8 allocates a heap number for each fractional argument and result of a
- * call it does not inline, here for every node a cast visits
- */
-function castDistanceToNode(out: number[], index: number, box: number[], bounds: number[], base: number): void {
-    const length = box[9];
-    let tMin = 0;
-    let tMax = length;
-
-    for (let axis = 0; axis < 3; axis++) {
-        const origin = box[axis];
-        const direction = box[3 + axis];
-        const halfExtent = box[6 + axis];
-        const min = bounds[base + axis] - halfExtent;
-        const max = bounds[base + 3 + axis] + halfExtent;
-
-        if (Math.abs(direction) < 1e-10) {
-            // the cast is parallel to the slab, which has to hold the origin
-            if (origin < min || origin > max) {
-                out[index] = Infinity;
-                return;
-            }
-        } else {
-            const invD = 1.0 / direction;
-            const t0 = (min - origin) * invD;
-            const t1 = (max - origin) * invD;
-
-            const tNear = t0 < t1 ? t0 : t1;
-            const tFar = t0 < t1 ? t1 : t0;
-
-            tMin = tNear > tMin ? tNear : tMin;
-            tMax = tFar < tMax ? tFar : tMax;
-
-            if (tMax < tMin) {
-                out[index] = Infinity;
-                return;
-            }
-        }
-    }
-
-    // a cast of no length reaching here starts inside the bounds
-    out[index] = length === 0 ? 0 : tMin / length;
-}
-
 export function castAABB(
     world: World,
     dbvt: DBVT,
@@ -1408,7 +1371,7 @@ export function castAABB(
         displacement[0] * displacement[0] + displacement[1] * displacement[1] + displacement[2] * displacement[2],
     );
 
-    // the cast's side of the node tests, in one list for castDistanceToNode
+    // the cast's side of the node tests, in one list for setSweptBoxDistance
     const box = state.box;
     box[0] = ray.origin[0];
     box[1] = ray.origin[1];
@@ -1444,7 +1407,7 @@ function traverseBox(world: World, dbvt: DBVT, state: CastState, queryFilter: Fi
 
     let stackSize = 0;
     stackNode[stackSize] = dbvt.root;
-    castDistanceToNode(stackDist, stackSize, box, bounds, dbvt.root * STRIDE_BOUNDS);
+    setSweptBoxDistance(stackDist, stackSize, box, bounds, dbvt.root * STRIDE_BOUNDS);
     stackSize++;
 
     while (stackSize > 0) {
@@ -1465,8 +1428,8 @@ function traverseBox(world: World, dbvt: DBVT, state: CastState, queryFilter: Fi
             const right = topo[nodeIndex * STRIDE_TOPO + T_RIGHT];
 
             // node bounds expanded by the shape's half extents (minkowski sum)
-            castDistanceToNode(_cast_distances, 0, box, bounds, left * STRIDE_BOUNDS);
-            castDistanceToNode(_cast_distances, 1, box, bounds, right * STRIDE_BOUNDS);
+            setSweptBoxDistance(_cast_distances, 0, box, bounds, left * STRIDE_BOUNDS);
+            setSweptBoxDistance(_cast_distances, 1, box, bounds, right * STRIDE_BOUNDS);
             const leftDist = _cast_distances[0];
             const rightDist = _cast_distances[1];
 

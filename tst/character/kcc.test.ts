@@ -632,3 +632,155 @@ describe('KCC hit reduction', () => {
         expect(blockContact?.distance).toBeCloseTo(-0.04, 4);
     });
 });
+
+describe('KCC contact settings', () => {
+    test('every callback starts from the defaults, whatever an earlier one left in its settings', () => {
+        const { world, layers } = createTestWorld();
+        const solid = (position: Vec3, halfExtents: Vec3) =>
+            rigidBody.create(world, {
+                shape: box.create({ halfExtents }),
+                position,
+                motionType: MotionType.STATIC,
+                objectLayer: layers.OBJECT_LAYER_NOT_MOVING,
+            });
+        const floor = solid(vec3.fromValues(0, -0.5, 0), vec3.fromValues(20, 0.5, 20));
+        const wall = solid(vec3.fromValues(1, 1, 0), vec3.fromValues(0.5, 1, 20));
+
+        const character = kcc.create(
+            { shape: capsule.create({ radius: 0.3, halfHeightOfCylinder: 0.5 }), shapeOffset: vec3.fromValues(0, 0.8, 0) },
+            vec3.fromValues(0, 0.02, 0),
+            quat.create(),
+        );
+        const touched = new Set<number>();
+        const seen: boolean[] = [];
+        const change = (
+            _character: unknown,
+            body: RigidBody,
+            _subShapeId: number,
+            _position: Vec3,
+            _normal: Vec3,
+            settings: { canPushCharacter: boolean; canReceiveImpulses: boolean },
+        ) => {
+            touched.add(body.id);
+            seen.push(settings.canPushCharacter, settings.canReceiveImpulses);
+            settings.canPushCharacter = false;
+            settings.canReceiveImpulses = false;
+        };
+        const settings = kcc.createDefaultUpdateSettings();
+        const gravity = vec3.fromValues(0, -9.81, 0);
+        const characterFilter = filter.create(world.settings.layers);
+
+        for (let i = 0; i < 60; i++) {
+            vec3.set(character.linearVelocity, 3, -1, 0.5);
+            kcc.update(
+                world,
+                character,
+                DELTA_TIME,
+                gravity,
+                settings,
+                { onContactAdded: change, onContactPersisted: change },
+                characterFilter,
+            );
+        }
+
+        expect(touched).toEqual(new Set([floor.id, wall.id]));
+        expect(seen.length).toBeGreaterThan(100);
+        expect(seen.every((value) => value)).toBe(true);
+        expect(character.contacts.some((contact) => contact.hadCollision && !contact.canPushCharacter)).toBe(true);
+    });
+
+    test('a callback that throws leaves the contact as it was tracked before', () => {
+        /** the callbacks of six updates, + added, = persisted, - removed, and ! for an update that threw */
+        const run = (throwsAt: string) => {
+            const { world, layers } = createTestWorld();
+            const solid = (position: Vec3, halfExtents: Vec3) =>
+                rigidBody.create(world, {
+                    shape: box.create({ halfExtents }),
+                    position,
+                    motionType: MotionType.STATIC,
+                    objectLayer: layers.OBJECT_LAYER_NOT_MOVING,
+                });
+            const floor = solid(vec3.fromValues(0, -0.5, 0), vec3.fromValues(20, 0.5, 20));
+            solid(vec3.fromValues(0.8, 1, 0), vec3.fromValues(0.5, 1, 20));
+            const character = kcc.create(
+                { shape: capsule.create({ radius: 0.3, halfHeightOfCylinder: 0.5 }), shapeOffset: vec3.fromValues(0, 0.8, 0) },
+                vec3.fromValues(-0.1, 0.02, 0),
+                quat.create(),
+            );
+            const updateSettings = kcc.createDefaultUpdateSettings();
+            const characterFilter = filter.create(world.settings.layers);
+            let events = '';
+            let toThrow = throwsAt;
+            const on = (sign: string, id: number, settings?: { canPushCharacter: boolean }) => {
+                const event = sign + (id === floor.id ? 'floor' : 'wall');
+                events += event;
+                if (settings) settings.canPushCharacter = false;
+                if (event === toThrow) {
+                    toThrow = '';
+                    throw new Error('from the callback');
+                }
+            };
+            const listener: kcc.CharacterListener = {
+                onContactAdded: (_character, body, _subShapeId, _position, _normal, settings) => on('+', body.id, settings),
+                onContactPersisted: (_character, body, _subShapeId, _position, _normal, settings) => on('=', body.id, settings),
+                onContactRemoved: (_character, bodyId) => on('-', bodyId),
+            };
+            for (let i = 0; i < 6; i++) {
+                vec3.set(character.linearVelocity, 3, -1, 0.5);
+                try {
+                    kcc.update(world, character, DELTA_TIME, [0, -9.81, 0], updateSettings, listener, characterFilter);
+                } catch {
+                    events += '!';
+                }
+                const canPush = character.contacts.map((contact) => (contact.canPushCharacter ? 'y' : 'n')).join('');
+                events += `(${canPush}) `;
+            }
+            return events;
+        };
+
+        // the letters are the contacts after the update, n for one that a callback told not to push the character
+        const settled = '=wall=floor(nn) ';
+        expect(run('')).toBe(`(yy) +floor+wall(nn) ${settled.repeat(4)}`);
+        expect(run('+floor')).toBe(`(yy) +floor!(yy) =floor+wall(nn) ${settled.repeat(3)}`);
+        expect(run('+wall')).toBe(`(yy) +floor+wall!(ny) =wall-floor(nn) ${settled.repeat(3)}`);
+        expect(run('=floor')).toBe(`(yy) +floor+wall(nn) =wall=floor!(yn) -floor-wall(yn) ${settled.repeat(2)}`);
+        expect(run('=wall')).toBe(`(yy) +floor+wall(nn) =wall!(yy) =floor-wall(ny) ${settled.repeat(2)}`);
+    });
+});
+
+describe('KCC contact material', () => {
+    test('a contact with a mesh has the material and the normal of its triangle, one with a box the material of the box', () => {
+        const { world, layers } = createTestWorld();
+        const still = { motionType: MotionType.STATIC, objectLayer: layers.OBJECT_LAYER_NOT_MOVING };
+        // a valley: two slopes that meet along z at x = 0
+        const valley = rigidBody.create(world, {
+            shape: triangleMesh.create({
+                positions: [-4, 2, 5, 0, 0, 5, 0, 0, -5, 4, 2, 5, 0, 0, -5, 0, 0, 5],
+                indices: [0, 1, 2, 3, 4, 5],
+                materialIndices: [7, 9],
+            }),
+            ...still,
+        });
+        const wall = rigidBody.create(world, {
+            shape: box.create({ halfExtents: vec3.fromValues(5, 5, 0.5), materialId: 11 }),
+            position: vec3.fromValues(0, 0, 0.95),
+            ...still,
+        });
+        updateWorld(world, undefined, DELTA_TIME);
+
+        const character = kcc.create(
+            { shape: sphere.create({ radius: 0.5 }) },
+            vec3.fromValues(0, 0.5 / Math.cos(Math.atan(0.5)), 0),
+            quat.create(),
+        );
+        kcc.refreshContacts(world, character, filter.create(world.settings.layers));
+
+        const slopes = character.contacts.filter((contact) => contact.bodyId === valley.id);
+        expect(slopes.map((contact) => contact.materialId).sort()).toEqual([7, 9]);
+        for (const contact of slopes) {
+            expect(contact.surfaceNormal[0]).toBeCloseTo((contact.materialId === 7 ? 1 : -1) / Math.sqrt(5), 5);
+            expect(contact.surfaceNormal[1]).toBeCloseTo(2 / Math.sqrt(5), 5);
+        }
+        expect(character.contacts.find((contact) => contact.bodyId === wall.id)?.materialId).toBe(11);
+    });
+});
