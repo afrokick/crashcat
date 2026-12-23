@@ -376,23 +376,9 @@ function castLocalRayVsTriangleMesh(
     let earlyOut = collector.earlyOutFraction;
     ray.maxT = earlyOut < 1 ? earlyOut * length : length;
 
-    // a mesh that knows its layout (a height field) can name the one leaf holding every possible
-    // hit of the ray; the walk then starts there, with the same bounds test, order and sub shape ids
-    const rayLeaf = shape.bvh.rayLeaf;
-    let startNode = 0;
-    let startDistance = -Infinity; // root always visited
-    if (rayLeaf !== undefined && length > 0) {
-        const origin = ray.origin;
-        const direction = ray.direction;
-        startNode = rayLeaf(origin[0], origin[2], origin[0] + direction[0] * length, origin[2] + direction[2] * length);
-        if (startNode !== 0) startDistance = preparedRayFractionToBox3(ray, buffer, startNode);
-    }
-
     let foundHit = false;
-    let stackSize = 0;
-    _castRayVsTriangleMesh_stackNodes[stackSize] = startNode;
-    _castRayVsTriangleMesh_stackDist[stackSize] = startDistance;
-    stackSize++;
+    pushStartNode(shape.bvh);
+    let stackSize = 1;
 
     while (stackSize > 0) {
         stackSize--;
@@ -486,6 +472,30 @@ function castLocalRayVsTriangleMesh(
     if (!foundHit) {
         collector.addMiss();
     }
+}
+
+const _pushStartNode_segment: number[] = [0.5, 0.5, 0.5, 0.5];
+
+/**
+ * puts the node where the walk of the ray in _castRayVsTriangleMesh_ray starts at the bottom of the stack: the root, or the
+ * one leaf a mesh that knows its layout (a height field) names for the ray, with the ray's entry fraction as for any node
+ */
+function pushStartNode(meshBvh: TriangleMeshBVH): void {
+    const ray = _castRayVsTriangleMesh_ray;
+    const { segmentLeaf, rayLeaf } = meshBvh;
+    let node = 0;
+    if ((segmentLeaf !== undefined || rayLeaf !== undefined) && ray.length > 0) {
+        const { origin, direction, length } = ray;
+        const segment = _pushStartNode_segment;
+        segment[0] = origin[0];
+        segment[1] = origin[2];
+        segment[2] = origin[0] + direction[0] * length;
+        segment[3] = origin[2] + direction[2] * length;
+        node = segmentLeaf !== undefined ? segmentLeaf(segment) : rayLeaf!(segment[0], segment[1], segment[2], segment[3]);
+    }
+    _castRayVsTriangleMesh_stackNodes[0] = node;
+    // the root is always visited
+    _castRayVsTriangleMesh_stackDist[0] = node === 0 ? -Infinity : preparedRayFractionToBox3(ray, meshBvh.buffer, node);
 }
 
 /* collide point */

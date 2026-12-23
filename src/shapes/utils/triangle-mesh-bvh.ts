@@ -66,6 +66,12 @@ export type TriangleMeshBVH = {
     buffer: number[];
     /** for an unscaled mesh, the one leaf that holds every possible hit of a ray, or 0 for a full traversal */
     rayLeaf?: (x: number, z: number, endX: number, endZ: number) => number;
+    /**
+     * the same as rayLeaf, and used instead of it, with the ray's ends in one list `[x, z, endX, endZ]`: as arguments of a
+     * call that v8 does not inline they are four heap allocations per ray. the list is reused, so it is only valid
+     * during the call
+     */
+    segmentLeaf?: (segment: number[]) => number;
 };
 
 /** get triangle start index (leaf only) */
