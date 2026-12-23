@@ -1,6 +1,7 @@
 import { type Vec3, vec3 } from 'math';
 import { EMPTY_SUB_SHAPE_ID } from '../body/sub-shape';
 import type { CollideShapeVsShapeFn, Shape } from '../shapes/shapes';
+import { clearArray } from '../utils/clear-array';
 import { createFace, type Face } from '../utils/face';
 import { pool } from '../utils/pool';
 import { getPlacedCollideFn, PLACEMENT_B, type PlacedCollideFn, placedCollideFn } from './placed-collide';
@@ -98,7 +99,7 @@ export class AllCollideShapeCollector implements CollideShapeCollector {
 
     reset(): void {
         this.hitPool.reset();
-        this.hits.length = 0;
+        clearArray(this.hits);
         this.earlyOutFraction = Number.MAX_VALUE;
         this.bodyIdB = -1;
     }

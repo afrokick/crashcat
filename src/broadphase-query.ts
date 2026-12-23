@@ -6,6 +6,7 @@ import type { OrientedBox } from './broadphase/broadphase';
 import * as broadphase from './broadphase/broadphase';
 import { INITIAL_EARLY_OUT_FRACTION, SHOULD_EARLY_OUT_FRACTION } from './collision/cast-utils';
 import type { Filter } from './filter';
+import { clearArray } from './utils/clear-array';
 import { pool } from './utils/pool';
 import type { World } from './world';
 
@@ -32,7 +33,7 @@ export class AllBodyCollector implements BodyCollector {
     }
 
     reset(): void {
-        this.hits.length = 0;
+        clearArray(this.hits);
     }
 }
 
@@ -104,7 +105,7 @@ export class AllBodyCastCollector implements BodyCastCollector {
 
     reset(): void {
         this.hitPool.reset();
-        this.hits.length = 0;
+        clearArray(this.hits);
         this.earlyOutFraction = INITIAL_EARLY_OUT_FRACTION;
     }
 
