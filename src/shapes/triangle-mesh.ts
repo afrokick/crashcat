@@ -63,6 +63,7 @@ import { createSupport, SupportFunctionMode, setTriangleSupport } from '../colli
 import { createClosestPointOnTriangleResult, getClosestPointOnTriangle } from '../collision/triangle';
 import { assert } from '../utils/assert';
 import { isScaleInsideOut, transformFaceWithMat4RotationTranslation, transformFaceWithMat4Scale } from '../utils/face';
+import { materialWithIdInList, surfaceNormalWithIdInList } from './id-in-list';
 import {
     type CastRayVsShapeFn,
     type CollidePointVsShapeFn,
@@ -177,9 +178,9 @@ export const def = /* @__PURE__ */ (() =>
     /* @__PURE__ */ defineShape<TriangleMeshShape>({
         type: ShapeType.TRIANGLE_MESH,
         computeMassProperties,
-        getSurfaceNormal,
+        getSurfaceNormal: surfaceNormalWithIdInList(getSurfaceNormalWithIdInList),
         getSupportingFace,
-        getMaterial,
+        getMaterial: materialWithIdInList(getMaterialWithIdInList),
         castRay: castRayVsTriangleMesh,
         collidePoint: collidePointVsTriangleMesh,
         register: () => {
@@ -209,15 +210,15 @@ function computeMassProperties(out: MassProperties, _shape: TriangleMeshShape): 
     mat4.identity(out.inertia);
 }
 
-function getMaterial(shape: TriangleMeshShape, subShapeId: number): number {
-    subShape.popIndex(_subShapeIdPopResult, subShapeId, shape.data.triangleCount);
+function getMaterialWithIdInList(shape: TriangleMeshShape, subShapeId: number[]): number {
+    subShape.popIndex(_subShapeIdPopResult, subShapeId[0], shape.data.triangleCount);
     const triangleIndex = _subShapeIdPopResult.value;
     assert(triangleIndex < shape.data.triangleCount, 'Invalid SubShapeID for TriangleMeshShape');
     return triangleMeshData.getMaterialId(shape.data, triangleIndex);
 }
 
-function getSurfaceNormal(ioResult: SurfaceNormalResult, shape: TriangleMeshShape, subShapeId: number): void {
-    subShape.popIndex(_subShapeIdPopResult, subShapeId, shape.data.triangleCount);
+function getSurfaceNormalWithIdInList(ioResult: SurfaceNormalResult, shape: TriangleMeshShape, subShapeId: number[]): void {
+    subShape.popIndex(_subShapeIdPopResult, subShapeId[0], shape.data.triangleCount);
     const triangleIndex = _subShapeIdPopResult.value;
 
     // if triangleIndex is a valid triangle index, return that triangle's normal
