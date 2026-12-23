@@ -747,3 +747,40 @@ describe('KCC contact settings', () => {
         expect(run('=wall')).toBe(`(yy) +floor+wall(nn) =wall!(yy) =floor-wall(ny) ${settled.repeat(2)}`);
     });
 });
+
+describe('KCC contact material', () => {
+    test('a contact with a mesh has the material and the normal of its triangle, one with a box the material of the box', () => {
+        const { world, layers } = createTestWorld();
+        const still = { motionType: MotionType.STATIC, objectLayer: layers.OBJECT_LAYER_NOT_MOVING };
+        // a valley: two slopes that meet along z at x = 0
+        const valley = rigidBody.create(world, {
+            shape: triangleMesh.create({
+                positions: [-4, 2, 5, 0, 0, 5, 0, 0, -5, 4, 2, 5, 0, 0, -5, 0, 0, 5],
+                indices: [0, 1, 2, 3, 4, 5],
+                materialIndices: [7, 9],
+            }),
+            ...still,
+        });
+        const wall = rigidBody.create(world, {
+            shape: box.create({ halfExtents: vec3.fromValues(5, 5, 0.5), materialId: 11 }),
+            position: vec3.fromValues(0, 0, 0.95),
+            ...still,
+        });
+        updateWorld(world, undefined, DELTA_TIME);
+
+        const character = kcc.create(
+            { shape: sphere.create({ radius: 0.5 }) },
+            vec3.fromValues(0, 0.5 / Math.cos(Math.atan(0.5)), 0),
+            quat.create(),
+        );
+        kcc.refreshContacts(world, character, filter.create(world.settings.layers));
+
+        const slopes = character.contacts.filter((contact) => contact.bodyId === valley.id);
+        expect(slopes.map((contact) => contact.materialId).sort()).toEqual([7, 9]);
+        for (const contact of slopes) {
+            expect(contact.surfaceNormal[0]).toBeCloseTo((contact.materialId === 7 ? 1 : -1) / Math.sqrt(5), 5);
+            expect(contact.surfaceNormal[1]).toBeCloseTo(2 / Math.sqrt(5), 5);
+        }
+        expect(character.contacts.find((contact) => contact.bodyId === wall.id)?.materialId).toBe(11);
+    });
+});

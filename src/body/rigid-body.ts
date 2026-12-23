@@ -1025,13 +1025,27 @@ export function getMaterial(body: RigidBody, subShapeId: number): number {
  * The query is performed relative to the shape's local coordinate system (shape origin, not center of mass).
  */
 export function getSurfaceNormal(out: Vec3, body: RigidBody, worldPosition: Vec3, subShapeId: number): Vec3 {
+    // a sub shape id is too large for v8's small integers, so passing one to a call that is not inlined allocates
+    _getWorldSurfaceNormal_subShapeId[0] = subShapeId;
+    return computeWorldSurfaceNormal(out, body, worldPosition);
+}
+
+/** the sub shape id of the surface normal to compute, a list of one number */
+const _getWorldSurfaceNormal_subShapeId: number[] = [0.5];
+
+function computeWorldSurfaceNormal(out: Vec3, body: RigidBody, worldPosition: Vec3): Vec3 {
     // transform world position to local space (relative to shape origin)
     vec3.subtract(_getWorldSurfaceNormal_localPos, worldPosition, body.position);
     quat.conjugate(_getWorldSurfaceNormal_invQuat, body.quaternion);
     vec3.transformQuat(_getWorldSurfaceNormal_localPos, _getWorldSurfaceNormal_localPos, _getWorldSurfaceNormal_invQuat);
 
     // get normal in local space
-    getShapeSurfaceNormal(_getWorldSurfaceNormal_normal, body.shape, _getWorldSurfaceNormal_localPos, subShapeId);
+    getShapeSurfaceNormal(
+        _getWorldSurfaceNormal_normal,
+        body.shape,
+        _getWorldSurfaceNormal_localPos,
+        _getWorldSurfaceNormal_subShapeId[0],
+    );
 
     // transform normal to world space (rotation only, no translation)
     vec3.transformQuat(out, _getWorldSurfaceNormal_normal, body.quaternion);

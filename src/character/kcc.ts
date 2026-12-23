@@ -20,15 +20,9 @@ import { createGjkCastShapeResult, gjkCastShape } from '../collision/gjk';
 import { createSupport, type Support, SupportFunctionMode, setPolygonSupport } from '../collision/support';
 import type { Filter } from '../filter';
 import * as query from '../query';
+import { lookUpMaterial } from '../shapes/id-in-list';
 import type { Shape } from '../shapes/shapes';
-import {
-    getShapeMaterial,
-    getShapeSupportingFace,
-    ShapeType,
-    setShapeSupport,
-    shapeDefs,
-    transformScale,
-} from '../shapes/shapes';
+import { getShapeSupportingFace, ShapeType, setShapeSupport, shapeDefs, transformScale } from '../shapes/shapes';
 import { clearArray } from '../utils/clear-array';
 import { createFace } from '../utils/face';
 import { sortShortList } from '../utils/sort-short-list';
@@ -650,6 +644,23 @@ function acquireContact(contacts: CharacterContact[]): CharacterContact {
     return contact;
 }
 
+/**
+ * the body a hit is with. a body id is too large for v8's small integers, so passing one to a call that is not inlined
+ * allocates, and in the collectors v8 has inlined as much as it allows
+ */
+function getHitBody(world: World, hit: { bodyIdB: BodyId }): RigidBody | undefined {
+    return rigidBody.get(world, hit.bodyIdB);
+}
+
+/** the sub shape id of the material to look up, a list of one number */
+const _contactMaterial_subShapeId: number[] = [0.5];
+
+/** the material of the sub shape a contact is with, whose id is not an argument for the same reason */
+function getContactMaterial(shape: Shape, contact: CharacterContact): number {
+    _contactMaterial_subShapeId[0] = contact.subShapeId;
+    return lookUpMaterial(shapeDefs[shape.type], shape, _contactMaterial_subShapeId);
+}
+
 /** releases all contacts back to the free list */
 function releaseAllContacts(contacts: CharacterContact[]): void {
     for (let i = 0; i < contacts.length; i++) {
@@ -962,7 +973,7 @@ const characterCollideCollector = {
             }
         }
 
-        const body = rigidBody.get(this.world, hit.bodyIdB);
+        const body = getHitBody(this.world, hit);
         if (!body) return;
 
         const contact = acquireContact(contacts);
@@ -1004,7 +1015,7 @@ const characterCollideCollector = {
 
         contact.bodyId = hit.bodyIdB;
         contact.subShapeId = hit.subShapeIdB;
-        contact.materialId = getShapeMaterial(body.shape, hit.subShapeIdB);
+        contact.materialId = getContactMaterial(body.shape, contact);
 
         // store motion type, velocity, and sensor flag
         contact.motionType = body.motionType;
@@ -1104,7 +1115,7 @@ const characterCastCollector = /* @__PURE__ */ (() => ({
             }
         }
 
-        const body = rigidBody.get(this.world, hit.bodyIdB);
+        const body = getHitBody(this.world, hit);
         if (!body) return;
 
         // sensors don't affect character movement, only detection
@@ -1146,7 +1157,7 @@ const characterCastCollector = /* @__PURE__ */ (() => ({
 
         contact.bodyId = hit.bodyIdB;
         contact.subShapeId = hit.subShapeIdB;
-        contact.materialId = getShapeMaterial(body.shape, hit.subShapeIdB);
+        contact.materialId = getContactMaterial(body.shape, contact);
 
         // store motion type, velocity, and sensor flag
         contact.motionType = body.motionType;

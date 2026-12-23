@@ -2,7 +2,7 @@ import type { Mat4 } from 'math';
 import { mat4, type Quat, type Vec3, vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import type { MassProperties } from '../body/mass-properties';
-import { EMPTY_SUB_SHAPE_ID, type SubShapeId } from '../body/sub-shape';
+import type { SubShapeId } from '../body/sub-shape';
 import { SHAPE_CASTS } from '../build-flags';
 import type { CastRayCollector, CastRaySettings } from '../collision/cast-ray-vs-shape';
 import type { CastShapeCollector, CastShapeSettings } from '../collision/cast-shape-vs-shape';
@@ -16,6 +16,7 @@ import type { CompoundShape } from './compound';
 import type { ConvexHullShape } from './convex-hull';
 import type { CylinderShape } from './cylinder';
 import type { EmptyShape } from './empty-shape';
+import { lookUpMaterial, type SurfaceNormalWithIdInList, type WithIdInList, withoutBoxingEmpty } from './id-in-list';
 import type { OffsetCenterOfMassShape } from './offset-center-of-mass';
 import type { PlaneShape } from './plane';
 import type { ScaledShape } from './scaled';
@@ -456,12 +457,28 @@ const _surfaceNormalResult: SurfaceNormalResult = {
 };
 
 export function getShapeSurfaceNormal(out: Vec3, shape: Shape, position: Vec3, subShapeId: number): Vec3 {
+    // in a list for the same reason as in getShapeSupportingFace
+    _surfaceNormalSubShapeId[0] = subShapeId;
+    return computeSurfaceNormal(out, shape, position);
+}
+
+/** the sub shape id of the surface normal to compute, a list of one number */
+const _surfaceNormalSubShapeId: number[] = [0.5];
+
+function computeSurfaceNormal(out: Vec3, shape: Shape, position: Vec3): Vec3 {
     // set up result with initial transforms
     vec3.copy(_surfaceNormalResult.position, position);
     vec3.set(_surfaceNormalResult.scale, 1, 1, 1);
 
     // compute surface normal with accumulated transforms
-    shapeDefs[shape.type].getSurfaceNormal(_surfaceNormalResult, shape, subShapeId);
+    const def = shapeDefs[shape.type];
+    const getSurfaceNormal: WithIdInList<typeof def.getSurfaceNormal, SurfaceNormalWithIdInList<any>> = def.getSurfaceNormal;
+    if (getSurfaceNormal.idInList) {
+        getSurfaceNormal.idInList(_surfaceNormalResult, shape, _surfaceNormalSubShapeId);
+    } else {
+        // through the definition, for a handler that uses `this`
+        def.getSurfaceNormal(_surfaceNormalResult, shape, withoutBoxingEmpty(_surfaceNormalSubShapeId[0]));
+    }
 
     // copy result to output
     return vec3.copy(out, _surfaceNormalResult.normal);
@@ -471,14 +488,6 @@ export function computeMassProperties(out: MassProperties, shape: Shape): MassPr
     const shapeDef = shapeDefs[shape.type];
     shapeDef.computeMassProperties(out, shape);
     return out;
-}
-
-/**
- * the same sub shape id, but the empty one, which every body with a single shape has, as a constant: shape definitions are
- * called through a table, and an id read from a field or a list would be a heap allocation per call
- */
-function withoutBoxingEmpty(subShapeId: SubShapeId): SubShapeId {
-    return subShapeId === EMPTY_SUB_SHAPE_ID ? EMPTY_SUB_SHAPE_ID : subShapeId;
 }
 
 const _supportingFaceResult = /* @__PURE__ */ createSupportingFaceResult();
@@ -596,5 +605,10 @@ function rotateScale(scale: Vec3, rotation: Quat): Vec3 {
 
 /** the material id of the leaf a sub shape id names, -1 for none */
 export function getShapeMaterial(shape: Shape, subShapeId: SubShapeId): number {
-    return shapeDefs[shape.type].getMaterial(shape, withoutBoxingEmpty(subShapeId));
+    // in a list for the same reason as in getShapeSupportingFace
+    _materialSubShapeId[0] = subShapeId;
+    return lookUpMaterial(shapeDefs[shape.type], shape, _materialSubShapeId);
 }
+
+/** the sub shape id of the material to look up, a list of one number */
+const _materialSubShapeId: number[] = [0.5];
