@@ -1315,6 +1315,7 @@ const ccdBodyVisitor: BodyVisitor & {
     reset(): void;
 } = {
     shouldExit: false,
+    ignoresFraction: true,
 
     // state configured via setup()
     world: null! as World,
