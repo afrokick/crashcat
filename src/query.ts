@@ -5,18 +5,17 @@ import { EMPTY_SUB_SHAPE_ID } from './body/sub-shape';
 import * as broadphase from './broadphase/broadphase';
 import { SHAPE_CASTS, warnWithoutCasts } from './build-flags';
 import { FLT_MIN } from './collision/cast-utils';
+import { collidePlacedWithInternalEdgeRemoval } from './collision/internal-edge-removing-collector';
 import type { CastRayCollector, CastRaySettings, CollidePointCollector, CollidePointSettings } from './collision/narrowphase';
 import {
     type CastShapeCollector,
     type CastShapeSettings,
     type CollideShapeCollector,
     type CollideShapeSettings,
-    castRayVsBody,
     castShapeVsShape,
-    collidePointVsShape,
-    collideShapeVsShape,
-    collideShapeVsShapeWithInternalEdgeRemoval,
 } from './collision/narrowphase';
+import { collidePlaced, placeShapeAndBody } from './collision/placed-collide';
+import { castPlacedRay, collidePlacedPoint, PLACED_RAY_LENGTH, placePoint, placeRay } from './collision/placed-query';
 import type { Filter } from './filter';
 import type { Shape } from './shapes/shapes';
 import type { World } from './world';
@@ -32,11 +31,13 @@ const CastRayBodyVisitor = {
     visit(body: RigidBody) {
         if (this.shouldExit) return;
 
-        const { collector, settings, origin, direction, maxDistance } = this;
+        const { collector, settings, origin, direction } = this;
 
         collector.bodyIdB = body.id;
 
-        castRayVsBody(collector, settings, origin, direction, maxDistance, body);
+        const ray = placeRay(body, origin, direction);
+        ray[PLACED_RAY_LENGTH] = this.maxDistance;
+        castPlacedRay(collector, settings, body.shape, ray);
 
         this.shouldExit = collector.shouldEarlyOut();
         // surface the collector's shrinking early-out fraction so the broadphase can prune nodes
@@ -221,36 +222,7 @@ const CollideShapeBodyVisitor = {
 
         collector.bodyIdB = body.id;
 
-        collideShapeVsShape(
-            collector,
-            settings,
-            shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            position[0],
-            position[1],
-            position[2],
-            quaternion[0],
-            quaternion[1],
-            quaternion[2],
-            quaternion[3],
-            scale[0],
-            scale[1],
-            scale[2],
-            body.shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            body.position[0],
-            body.position[1],
-            body.position[2],
-            body.quaternion[0],
-            body.quaternion[1],
-            body.quaternion[2],
-            body.quaternion[3],
-            1,
-            1,
-            1,
-        );
+        collidePlaced(collector, settings, shape, body.shape, placeShapeAndBody(position, quaternion, scale, body));
 
         this.shouldExit = collector.shouldEarlyOut();
     },
@@ -322,35 +294,12 @@ const CollideShapeWithInternalEdgeRemovalBodyVisitor = {
 
         collector.bodyIdB = body.id;
 
-        collideShapeVsShapeWithInternalEdgeRemoval(
+        collidePlacedWithInternalEdgeRemoval(
             collector,
             settings,
             shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            position[0],
-            position[1],
-            position[2],
-            quaternion[0],
-            quaternion[1],
-            quaternion[2],
-            quaternion[3],
-            scale[0],
-            scale[1],
-            scale[2],
             body.shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            body.position[0],
-            body.position[1],
-            body.position[2],
-            body.quaternion[0],
-            body.quaternion[1],
-            body.quaternion[2],
-            body.quaternion[3],
-            1,
-            1,
-            1,
+            placeShapeAndBody(position, quaternion, scale, body),
         );
 
         this.shouldExit = collector.shouldEarlyOut();
@@ -431,26 +380,7 @@ const CollidePointBodyVisitor = {
 
         collector.bodyIdB = body.id;
 
-        collidePointVsShape(
-            collector,
-            settings,
-            point[0],
-            point[1],
-            point[2],
-            body.shape,
-            EMPTY_SUB_SHAPE_ID,
-            0,
-            body.position[0],
-            body.position[1],
-            body.position[2],
-            body.quaternion[0],
-            body.quaternion[1],
-            body.quaternion[2],
-            body.quaternion[3],
-            1,
-            1,
-            1,
-        );
+        collidePlacedPoint(collector, settings, body.shape, placePoint(body, point));
 
         this.shouldExit = collector.shouldEarlyOut();
     },

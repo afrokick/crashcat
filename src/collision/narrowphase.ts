@@ -1,14 +1,13 @@
 import type { Vec3 } from 'math';
 import type { RigidBody } from '../body/rigid-body';
-import { EMPTY_SUB_SHAPE_ID } from '../body/sub-shape';
-import { type CollideShapeVsShapeFn, collisionDispatch, type Shape, ShapeType, shapeDefs } from '../shapes/shapes';
-import { castRayVsTriangleMeshBody } from '../shapes/triangle-mesh';
+import { type CollideShapeVsShapeFn, collisionDispatch, type Shape, shapeDefs } from '../shapes/shapes';
 import type { CastRayCollector, CastRaySettings } from './cast-ray-vs-shape';
 import type { CastShapeCollector, CastShapeSettings } from './cast-shape-vs-shape';
 import type { CollidePointCollector, CollidePointSettings } from './collide-point-vs-shape';
 import type { CollideShapeCollector, CollideShapeSettings } from './collide-shape-vs-shape';
 import { collidePlacedWithInternalEdgeRemoval } from './internal-edge-removing-collector';
 import { placedCollideFn } from './placed-collide';
+import { castPlacedRay, PLACED_RAY_LENGTH, placeRay } from './placed-query';
 
 export type { CastRayCollector, CastRayHit, CastRaySettings } from './cast-ray-vs-shape';
 export {
@@ -30,37 +29,9 @@ export function castRayVsBody(
     length: number,
     body: RigidBody,
 ): void {
-    const shape = body.shape;
-    const position = body.position;
-    const quaternion = body.quaternion;
-    if (shape.type === ShapeType.TRIANGLE_MESH) {
-        castRayVsTriangleMeshBody(collector, settings, origin, direction, length, shape, position, quaternion);
-        return;
-    }
-    castRayVsShape(
-        collector,
-        settings,
-        origin[0],
-        origin[1],
-        origin[2],
-        direction[0],
-        direction[1],
-        direction[2],
-        length,
-        shape,
-        EMPTY_SUB_SHAPE_ID,
-        0,
-        position[0],
-        position[1],
-        position[2],
-        quaternion[0],
-        quaternion[1],
-        quaternion[2],
-        quaternion[3],
-        1,
-        1,
-        1,
-    );
+    const ray = placeRay(body, origin, direction);
+    ray[PLACED_RAY_LENGTH] = length;
+    castPlacedRay(collector, settings, body.shape, ray);
 }
 
 export function castRayVsShape(

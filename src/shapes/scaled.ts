@@ -8,6 +8,15 @@ import type { CollidePointCollector, CollidePointSettings } from '../collision/c
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape';
 import { collidePlaced, type Placements, placedCollideFn } from '../collision/placed-collide';
 import {
+    castPlacedRay,
+    collidePlacedPoint,
+    type PlacedQuery,
+    placedCastRayFn,
+    placedCollidePointFn,
+} from '../collision/placed-query';
+import {
+    type CastRayVsShapeFn,
+    type CollidePointVsShapeFn,
     type CollideShapeVsShapeFn,
     collisionDispatch,
     defineShape,
@@ -103,6 +112,9 @@ export function update(shape: ScaledShape): void {
 
 const _childMassProperties = /* @__PURE__ */ massProperties.create();
 
+const castRayVsScaled: CastRayVsShapeFn<ScaledShape> = /* @__PURE__ */ placedCastRayFn(castRayVsScaledPlaced);
+const collidePointVsScaled: CollidePointVsShapeFn<ScaledShape> = /* @__PURE__ */ placedCollidePointFn(collidePointVsScaledPlaced);
+
 export const def = /* @__PURE__ */ (() =>
     /* @__PURE__ */ defineShape<ScaledShape>({
         type: ShapeType.SCALED,
@@ -182,112 +194,32 @@ function getSubShapeTransformedShape(out: GetSubShapeTransformedShapeResult, sha
 
 /* cast ray */
 
-function castRayVsScaled(
+function castRayVsScaledPlaced(
     collector: CastRayCollector,
     settings: CastRaySettings,
-    originX: number,
-    originY: number,
-    originZ: number,
-    directionX: number,
-    directionY: number,
-    directionZ: number,
-    length: number,
     shape: ScaledShape,
-    subShapeId: number,
-    subShapeIdBits: number,
-    posX: number,
-    posY: number,
-    posZ: number,
-    quatX: number,
-    quatY: number,
-    quatZ: number,
-    quatW: number,
-    scaleX: number,
-    scaleY: number,
-    scaleZ: number,
+    ray: PlacedQuery,
 ): void {
-    // accumulate scale
-    const newScaleX = scaleX * shape.scale[0];
-    const newScaleY = scaleY * shape.scale[1];
-    const newScaleZ = scaleZ * shape.scale[2];
-
-    // cast against the inner shape with accumulated scale
-    // pass through ray components directly
-    const innerShapeDef = shapeDefs[shape.shape.type];
-    innerShapeDef.castRay(
-        collector,
-        settings,
-        originX,
-        originY,
-        originZ,
-        directionX,
-        directionY,
-        directionZ,
-        length,
-        shape.shape,
-        subShapeId,
-        subShapeIdBits,
-        posX,
-        posY,
-        posZ,
-        quatX,
-        quatY,
-        quatZ,
-        quatW,
-        newScaleX,
-        newScaleY,
-        newScaleZ,
-    );
+    // accumulate scale, the rest of the placement is the inner shape's too
+    ray[9] *= shape.scale[0];
+    ray[10] *= shape.scale[1];
+    ray[11] *= shape.scale[2];
+    castPlacedRay(collector, settings, shape.shape, ray);
 }
 
 /* collide point */
 
-function collidePointVsScaled(
+function collidePointVsScaledPlaced(
     collector: CollidePointCollector,
     settings: CollidePointSettings,
-    pointX: number,
-    pointY: number,
-    pointZ: number,
     shapeB: ScaledShape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    point: PlacedQuery,
 ): void {
-    // accumulate scale
-    const newScaleBX = scaleBX * shapeB.scale[0];
-    const newScaleBY = scaleBY * shapeB.scale[1];
-    const newScaleBZ = scaleBZ * shapeB.scale[2];
-
-    const innerShapeDef = shapeDefs[shapeB.shape.type];
-    innerShapeDef.collidePoint(
-        collector,
-        settings,
-        pointX,
-        pointY,
-        pointZ,
-        shapeB.shape,
-        subShapeIdB,
-        subShapeIdBitsB,
-        posBX,
-        posBY,
-        posBZ,
-        quatBX,
-        quatBY,
-        quatBZ,
-        quatBW,
-        newScaleBX,
-        newScaleBY,
-        newScaleBZ,
-    );
+    // accumulate scale, the rest of the placement is the inner shape's too
+    point[9] *= shapeB.scale[0];
+    point[10] *= shapeB.scale[1];
+    point[11] *= shapeB.scale[2];
+    collidePlacedPoint(collector, settings, shapeB.shape, point);
 }
 
 /* collide shape */

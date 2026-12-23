@@ -8,6 +8,16 @@ import type { CollidePointCollector, CollidePointSettings } from '../collision/c
 import type { CollideShapeCollector, CollideShapeSettings } from '../collision/collide-shape-vs-shape';
 import { collidePlaced, type Placements, placedCollideFn } from '../collision/placed-collide';
 import {
+    castPlacedRay,
+    collidePlacedPoint,
+    PLACED_QUERY,
+    type PlacedQuery,
+    placedCastRayFn,
+    placedCollidePointFn,
+} from '../collision/placed-query';
+import {
+    type CastRayVsShapeFn,
+    type CollidePointVsShapeFn,
     type CollideShapeVsShapeFn,
     collisionDispatch,
     defineShape,
@@ -130,6 +140,10 @@ const _subShapeTransformedShape_position = /* @__PURE__ */ vec3.create();
 /** the scale the inner shape is dispatched with, see transformScale */
 const _innerScale = /* @__PURE__ */ vec3.create();
 
+const castRayVsTransformed: CastRayVsShapeFn<TransformedShape> = /* @__PURE__ */ placedCastRayFn(castRayVsTransformedPlaced);
+const collidePointVsTransformed: CollidePointVsShapeFn<TransformedShape> =
+    /* @__PURE__ */ placedCollidePointFn(collidePointVsTransformedPlaced);
+
 export const def = /* @__PURE__ */ (() =>
     /* @__PURE__ */ defineShape<TransformedShape>({
         type: ShapeType.TRANSFORMED,
@@ -238,30 +252,23 @@ const _castRayVsTransformed_rayOriginLocal = /* @__PURE__ */ vec3.create();
 const _castRayVsTransformed_rayDirectionLocal = /* @__PURE__ */ vec3.create();
 const _castRayVsTransformed_invQuat = /* @__PURE__ */ quat.create();
 
-function castRayVsTransformed(
+function castRayVsTransformedPlaced(
     collector: CastRayCollector,
     settings: CastRaySettings,
-    originX: number,
-    originY: number,
-    originZ: number,
-    directionX: number,
-    directionY: number,
-    directionZ: number,
-    length: number,
     shape: TransformedShape,
-    subShapeId: number,
-    subShapeIdBits: number,
-    posX: number,
-    posY: number,
-    posZ: number,
-    quatX: number,
-    quatY: number,
-    quatZ: number,
-    quatW: number,
-    scaleX: number,
-    scaleY: number,
-    scaleZ: number,
+    ray: PlacedQuery,
 ): void {
+    // biome-ignore format: pretty
+    const posX = ray[2], posY = ray[3], posZ = ray[4];
+    // biome-ignore format: pretty
+    const quatX = ray[5], quatY = ray[6], quatZ = ray[7], quatW = ray[8];
+    // biome-ignore format: pretty
+    const scaleX = ray[9], scaleY = ray[10], scaleZ = ray[11];
+    // biome-ignore format: pretty
+    const originX = ray[12], originY = ray[13], originZ = ray[14];
+    // biome-ignore format: pretty
+    const directionX = ray[15], directionY = ray[16], directionZ = ray[17];
+
     const transformedShape = shape as TransformedShape;
 
     vec3.set(_castRayVsTransformed_pos, posX, posY, posZ);
@@ -297,29 +304,25 @@ function castRayVsTransformed(
         _castRayVsTransformed_invQuat,
     );
 
-    // cast against the inner shape with identity transform (already accumulated)
-    // pass transformed ray components directly - no temp ray needed!
-    const innerShapeDef = shapeDefs[transformedShape.shape.type];
+    // cast against the inner shape, whose space the ray is in
     const innerScale = transformScale(_innerScale, transformedShape.quaternion, scaleX, scaleY, scaleZ);
-
-    // biome-ignore format: readability
-    innerShapeDef.castRay(
-        collector,
-        settings,
-        _castRayVsTransformed_rayOriginLocal[0],
-        _castRayVsTransformed_rayOriginLocal[1],
-        _castRayVsTransformed_rayOriginLocal[2],
-        _castRayVsTransformed_rayDirectionLocal[0],
-        _castRayVsTransformed_rayDirectionLocal[1],
-        _castRayVsTransformed_rayDirectionLocal[2],
-        length,
-        transformedShape.shape,
-        subShapeId,
-        subShapeIdBits,
-        0, 0, 0, // identity position
-        0, 0, 0, 1, // identity quaternion
-        innerScale[0], innerScale[1], innerScale[2],
-    );
+    ray[2] = 0;
+    ray[3] = 0;
+    ray[4] = 0;
+    ray[5] = 0;
+    ray[6] = 0;
+    ray[7] = 0;
+    ray[8] = 1;
+    ray[9] = innerScale[0];
+    ray[10] = innerScale[1];
+    ray[11] = innerScale[2];
+    ray[PLACED_QUERY] = _castRayVsTransformed_rayOriginLocal[0];
+    ray[PLACED_QUERY + 1] = _castRayVsTransformed_rayOriginLocal[1];
+    ray[PLACED_QUERY + 2] = _castRayVsTransformed_rayOriginLocal[2];
+    ray[PLACED_QUERY + 3] = _castRayVsTransformed_rayDirectionLocal[0];
+    ray[PLACED_QUERY + 4] = _castRayVsTransformed_rayDirectionLocal[1];
+    ray[PLACED_QUERY + 5] = _castRayVsTransformed_rayDirectionLocal[2];
+    castPlacedRay(collector, settings, transformedShape.shape, ray);
 }
 
 /* collide point */
@@ -330,26 +333,19 @@ const _collidePointVsTransformed_transformedTranslation = /* @__PURE__ */ vec3.c
 const _collidePointVsTransformed_worldPos = /* @__PURE__ */ vec3.create();
 const _collidePointVsTransformed_worldRot = /* @__PURE__ */ quat.create();
 
-function collidePointVsTransformed(
+function collidePointVsTransformedPlaced(
     collector: CollidePointCollector,
     settings: CollidePointSettings,
-    pointX: number,
-    pointY: number,
-    pointZ: number,
     shapeB: TransformedShape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    point: PlacedQuery,
 ): void {
+    // biome-ignore format: pretty
+    const posBX = point[2], posBY = point[3], posBZ = point[4];
+    // biome-ignore format: pretty
+    const quatBX = point[5], quatBY = point[6], quatBZ = point[7], quatBW = point[8];
+    // biome-ignore format: pretty
+    const scaleBX = point[9], scaleBY = point[10], scaleBZ = point[11];
+
     const transformed = shapeB as TransformedShape;
 
     vec3.set(_collidePointVsTransformed_posB, posBX, posBY, posBZ);
@@ -375,27 +371,18 @@ function collidePointVsTransformed(
     quat.multiply(_collidePointVsTransformed_worldRot, _collidePointVsTransformed_quatB, transformed.quaternion);
     const innerScale = transformScale(_innerScale, transformed.quaternion, scaleBX, scaleBY, scaleBZ);
 
-    const innerShapeDef = shapeDefs[transformed.shape.type];
-    innerShapeDef.collidePoint(
-        collector,
-        settings,
-        pointX,
-        pointY,
-        pointZ,
-        transformed.shape,
-        subShapeIdB,
-        subShapeIdBitsB,
-        _collidePointVsTransformed_worldPos[0],
-        _collidePointVsTransformed_worldPos[1],
-        _collidePointVsTransformed_worldPos[2],
-        _collidePointVsTransformed_worldRot[0],
-        _collidePointVsTransformed_worldRot[1],
-        _collidePointVsTransformed_worldRot[2],
-        _collidePointVsTransformed_worldRot[3],
-        innerScale[0],
-        innerScale[1],
-        innerScale[2],
-    );
+    // the sub shape id and the point are the inner shape's too
+    point[2] = _collidePointVsTransformed_worldPos[0];
+    point[3] = _collidePointVsTransformed_worldPos[1];
+    point[4] = _collidePointVsTransformed_worldPos[2];
+    point[5] = _collidePointVsTransformed_worldRot[0];
+    point[6] = _collidePointVsTransformed_worldRot[1];
+    point[7] = _collidePointVsTransformed_worldRot[2];
+    point[8] = _collidePointVsTransformed_worldRot[3];
+    point[9] = innerScale[0];
+    point[10] = innerScale[1];
+    point[11] = innerScale[2];
+    collidePlacedPoint(collector, settings, transformed.shape, point);
 }
 
 /* collide shape */

@@ -22,11 +22,14 @@ import {
     reversedCollideShapeVsShape,
 } from '../collision/collide-shape-vs-shape';
 import { PLACEMENT_B, type Placements, placedCollideFn, readPlacement } from '../collision/placed-collide';
+import { type PlacedQuery, placedCastRayFn, placedCollidePointFn } from '../collision/placed-query';
 import { createSupport, SupportFunctionMode } from '../collision/support';
 import { assert } from '../utils/assert';
 import type { Face } from '../utils/face';
 import { isScaleInsideOut, transformFaceWithMat4Scale } from '../utils/face';
 import {
+    type CastRayVsShapeFn,
+    type CollidePointVsShapeFn,
     type CollideShapeVsShapeFn,
     type ConvexShape,
     defineShape,
@@ -110,6 +113,9 @@ export function update(shape: PlaneShape): void {
 }
 
 /* shape def */
+
+const castRayVsPlane: CastRayVsShapeFn<PlaneShape> = /* @__PURE__ */ placedCastRayFn(castRayVsPlanePlaced);
+const collidePointVsPlane: CollidePointVsShapeFn<PlaneShape> = /* @__PURE__ */ placedCollidePointFn(collidePointVsPlanePlaced);
 
 export const def = /* @__PURE__ */ (() =>
     /* @__PURE__ */ defineShape<PlaneShape>({
@@ -339,39 +345,21 @@ const _castRayVsPlane_hit = /* @__PURE__ */ createCastRayHit();
 const _castRayVsPlane_rayOrigin = /* @__PURE__ */ vec3.create();
 const _castRayVsPlane_rayDirection = /* @__PURE__ */ vec3.create();
 
-function castRayVsPlane(
-    collector: CastRayCollector,
-    settings: CastRaySettings,
-    originX: number,
-    originY: number,
-    originZ: number,
-    directionX: number,
-    directionY: number,
-    directionZ: number,
-    length: number,
-    shape: PlaneShape,
-    subShapeId: number,
-    _subShapeIdBits: number,
-    posX: number,
-    posY: number,
-    posZ: number,
-    quatX: number,
-    quatY: number,
-    quatZ: number,
-    quatW: number,
-    scaleX: number,
-    scaleY: number,
-    scaleZ: number,
-): void {
+function castRayVsPlanePlaced(collector: CastRayCollector, settings: CastRaySettings, shape: PlaneShape, ray: PlacedQuery): void {
+    const subShapeId = ray[0];
+    // biome-ignore format: pretty
+    const originX = ray[12], originY = ray[13], originZ = ray[14];
+    // biome-ignore format: pretty
+    const directionX = ray[15], directionY = ray[16], directionZ = ray[17];
+    const length = ray[18];
+
     // transform plane to world space
 
     // first scale the plane
-    vec3.set(_castRayVsPlane_scale, scaleX, scaleY, scaleZ);
+    readPlacement(_castRayVsPlane_pos, _castRayVsPlane_quat, _castRayVsPlane_scale, ray, 0);
     scalePlane(_castRayVsPlane_scaledPlane, shape.plane, _castRayVsPlane_scale);
 
     // then transform by position + rotation
-    vec3.set(_castRayVsPlane_pos, posX, posY, posZ);
-    quat.set(_castRayVsPlane_quat, quatX, quatY, quatZ, quatW);
     mat4.fromRotationTranslation(_castRayVsPlane_transform, _castRayVsPlane_quat, _castRayVsPlane_pos);
     transformPlane(_castRayVsPlane_worldPlane, _castRayVsPlane_scaledPlane, _castRayVsPlane_transform);
 
@@ -430,35 +418,23 @@ const _collidePointVsPlane_pos = /* @__PURE__ */ vec3.create();
 const _collidePointVsPlane_point = /* @__PURE__ */ vec3.create();
 const _collidePointVsPlane_hit = /* @__PURE__ */ createCollidePointHit();
 
-function collidePointVsPlane(
+function collidePointVsPlanePlaced(
     collector: CollidePointCollector,
     _settings: CollidePointSettings,
-    pointX: number,
-    pointY: number,
-    pointZ: number,
     shape: PlaneShape,
-    subShapeId: number,
-    _subShapeIdBits: number,
-    posX: number,
-    posY: number,
-    posZ: number,
-    quatX: number,
-    quatY: number,
-    quatZ: number,
-    quatW: number,
-    scaleX: number,
-    scaleY: number,
-    scaleZ: number,
+    point: PlacedQuery,
 ): void {
+    const subShapeId = point[0];
+    // biome-ignore format: pretty
+    const pointX = point[12], pointY = point[13], pointZ = point[14];
+
     // transform plane to world space
 
     // scale plane
-    vec3.set(_collidePointVsPlane_scale, scaleX, scaleY, scaleZ);
+    readPlacement(_collidePointVsPlane_pos, _collidePointVsPlane_quat, _collidePointVsPlane_scale, point, 0);
     scalePlane(_collidePointVsPlane_scaledPlane, shape.plane, _collidePointVsPlane_scale);
 
     // transform by position + rotation
-    vec3.set(_collidePointVsPlane_pos, posX, posY, posZ);
-    quat.set(_collidePointVsPlane_quat, quatX, quatY, quatZ, quatW);
     mat4.fromRotationTranslation(_collidePointVsPlane_transform, _collidePointVsPlane_quat, _collidePointVsPlane_pos);
     transformPlane(_collidePointVsPlane_worldPlane, _collidePointVsPlane_scaledPlane, _collidePointVsPlane_transform);
 
