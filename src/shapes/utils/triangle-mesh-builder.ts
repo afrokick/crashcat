@@ -4,6 +4,7 @@ import type { BvhSplitStrategy } from './triangle-mesh-bvh';
 import * as triangleMeshBvh from './triangle-mesh-bvh';
 import type { TriangleMeshData } from './triangle-mesh-data';
 import {
+    createDoubles,
     OFFSET_ACTIVE_EDGES,
     OFFSET_INDEX_A,
     OFFSET_INDEX_B,
@@ -12,7 +13,6 @@ import {
     OFFSET_NORMAL_X,
     OFFSET_NORMAL_Y,
     OFFSET_NORMAL_Z,
-    precomputeTriangleAABBs,
     TRIANGLE_STRIDE,
 } from './triangle-mesh-data';
 
@@ -69,7 +69,7 @@ export function buildTriangleMesh(settings: TriangleMeshBuilderSettings): Triang
 
     /* create initial triangles in interleaved format */
     const rawTriangleCount = Math.floor(settings.indices.length / 3);
-    const triangleBuffer = new Array(rawTriangleCount * TRIANGLE_STRIDE).fill(0);
+    const triangleBuffer = createDoubles(rawTriangleCount * TRIANGLE_STRIDE);
 
     let validTriangleCount = 0;
 
@@ -132,7 +132,6 @@ export function buildTriangleMesh(settings: TriangleMeshBuilderSettings): Triang
         const materialId = settings.materialIds?.[i] ?? -1;
         triangleBuffer[offset + OFFSET_MATERIAL_ID] = materialId;
 
-        // reserved slots already initialized to 0
         validTriangleCount++;
     }
 
@@ -142,7 +141,9 @@ export function buildTriangleMesh(settings: TriangleMeshBuilderSettings): Triang
     /* remove duplicate triangles */
     let finalTriangleCount = 0;
 
-    const seen = new Set<string>();
+    // the triangles kept so far, by their vertices
+    const slots = createSlots(validTriangleCount);
+    const canonical = new Int32Array(validTriangleCount * 3);
     let writeIdx = 0;
 
     for (let readIdx = 0; readIdx < validTriangleCount; readIdx++) {
@@ -176,10 +177,24 @@ export function buildTriangleMesh(settings: TriangleMeshBuilderSettings): Triang
             }
         }
 
-        const key = `${iaCanon},${ibCanon},${icCanon},${materialId}`;
+        let slot = hash(iaCanon, ibCanon, icCanon) & (slots.length - 1);
+        let kept = slots[slot];
+        while (
+            kept !== EMPTY_SLOT &&
+            (canonical[kept * 3] !== iaCanon ||
+                canonical[kept * 3 + 1] !== ibCanon ||
+                canonical[kept * 3 + 2] !== icCanon ||
+                triangleBuffer[kept * TRIANGLE_STRIDE + OFFSET_MATERIAL_ID] !== materialId)
+        ) {
+            slot = (slot + 1) & (slots.length - 1);
+            kept = slots[slot];
+        }
 
-        if (!seen.has(key)) {
-            seen.add(key);
+        if (kept === EMPTY_SLOT) {
+            slots[slot] = writeIdx;
+            canonical[writeIdx * 3] = iaCanon;
+            canonical[writeIdx * 3 + 1] = ibCanon;
+            canonical[writeIdx * 3 + 2] = icCanon;
 
             if (writeIdx !== readIdx) {
                 const writeOffset = writeIdx * TRIANGLE_STRIDE;
@@ -208,14 +223,11 @@ export function buildTriangleMesh(settings: TriangleMeshBuilderSettings): Triang
     /* compute active edges based on dihedral angles */
     computeActiveEdges(data, settings.activeEdgeCosThresholdAngle);
 
-    /* build BVH with cleaned triangles */
+    /* build BVH with cleaned triangles. this also computes the per-triangle aabbs */
     const bvh = triangleMeshBvh.build(data, {
         strategy: settings.bvhSplitStrategy,
         maxLeafTris: settings.bvhMaxLeafTris,
     });
-
-    /* precompute per-triangle aabbs (after the bvh build, which reorders triangles) */
-    precomputeTriangleAABBs(data);
 
     return {
         data,
@@ -223,32 +235,66 @@ export function buildTriangleMesh(settings: TriangleMeshBuilderSettings): Triang
     };
 }
 
+const EMPTY_SLOT = -1;
+
+/** an open addressing hash table for up to `count` indices. the size is a power of two, at least a third stays empty */
+function createSlots(count: number): Int32Array {
+    let size = 16;
+    while (size < count * 1.5) size *= 2;
+    return new Int32Array(size).fill(EMPTY_SLOT);
+}
+
+/** a hash of three 32 bit integers, 0 or greater */
+function hash(a: number, b: number, c: number): number {
+    let h = Math.imul(a, 0x9e3779b1) ^ Math.imul(b, 0x85ebca77) ^ Math.imul(c, 0xc2b2ae3d);
+    h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+    h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+    return (h ^ (h >>> 15)) >>> 1;
+}
+
 const WELD_GRID_INV = 1e8; // 1 / 1e-8
 
 function deduplicateVertices(inputPositions: ArrayLike<number>): {
     positions: number[];
-    indexMap: number[];
+    indexMap: Int32Array;
 } {
     const vertexCount = Math.floor(inputPositions.length / 3);
-    const vertexMap = new Map<string, number>();
-    const positions: number[] = [];
-    const indexMap = new Array<number>(vertexCount);
+    const slots = createSlots(vertexCount);
+    const positions = createDoubles(vertexCount * 3);
+    const indexMap = new Int32Array(vertexCount);
     let uniqueCount = 0;
 
     for (let i = 0; i < vertexCount; i++) {
-        const qx = Math.round(inputPositions[i * 3] * WELD_GRID_INV);
-        const qy = Math.round(inputPositions[i * 3 + 1] * WELD_GRID_INV);
-        const qz = Math.round(inputPositions[i * 3 + 2] * WELD_GRID_INV);
-        const key = `${qx},${qy},${qz}`;
+        const x = inputPositions[i * 3];
+        const y = inputPositions[i * 3 + 1];
+        const z = inputPositions[i * 3 + 2];
+        const qx = Math.round(x * WELD_GRID_INV);
+        const qy = Math.round(y * WELD_GRID_INV);
+        const qz = Math.round(z * WELD_GRID_INV);
 
-        let idx = vertexMap.get(key);
-        if (idx === undefined) {
+        // a kept vertex is on the grid point its own position rounds to
+        let slot = hash(qx | 0, qy | 0, qz | 0) & (slots.length - 1);
+        let idx = slots[slot];
+        while (
+            idx !== EMPTY_SLOT &&
+            (Math.round(positions[idx * 3] * WELD_GRID_INV) !== qx ||
+                Math.round(positions[idx * 3 + 1] * WELD_GRID_INV) !== qy ||
+                Math.round(positions[idx * 3 + 2] * WELD_GRID_INV) !== qz)
+        ) {
+            slot = (slot + 1) & (slots.length - 1);
+            idx = slots[slot];
+        }
+
+        if (idx === EMPTY_SLOT) {
             idx = uniqueCount++;
-            vertexMap.set(key, idx);
-            positions.push(inputPositions[i * 3], inputPositions[i * 3 + 1], inputPositions[i * 3 + 2]);
+            slots[slot] = idx;
+            positions[idx * 3] = x;
+            positions[idx * 3 + 1] = y;
+            positions[idx * 3 + 2] = z;
         }
         indexMap[i] = idx;
     }
+    positions.length = uniqueCount * 3;
 
     return { positions, indexMap };
 }
@@ -271,16 +317,9 @@ const _edgeDirection = /* @__PURE__ */ vec3.create();
  * Active edges are important for collision detection to avoid smoothing at sharp features.
  */
 
-/**
- * Edge reference storage matching Jolt's approach.
- * Stores up to 2 triangle references inline. When a 3rd triangle uses the edge,
- * we mark it as non-manifold immediately without storing additional references.
- */
-type EdgeRefs = {
-    count: number;
-    tri0: number; // packed (triIdx << 3 | edgeBit)
-    tri1: number; // packed (triIdx << 3 | edgeBit)
-};
+/** what is known of an edge from the first triangle that uses it, in place of the index of the second one's edge */
+const BOUNDARY_EDGE = -1;
+const SETTLED_EDGE = -2;
 
 function computeActiveEdges(data: TriangleMeshData, cosThreshold: number): void {
     // early exit: if threshold is negative, all edges remain active
@@ -288,35 +327,50 @@ function computeActiveEdges(data: TriangleMeshData, cosThreshold: number): void 
         return;
     }
 
-    // build edge-to-triangles map
-    const edgeMap = new Map<number, EdgeRefs>();
+    // every triangle has three edges: triangle * 3 for AB (bit 0), + 1 for BC (bit 1), + 2 for CA (bit 2).
+    // an edge shared by two triangles is found at its first use, which names the second one. an edge with more
+    // triangles is non-manifold and stays active, as does a boundary edge
+    const edgeCount = data.triangleCount * 3;
+    const secondUse = new Int32Array(edgeCount);
+    const slots = createSlots(edgeCount);
 
-    // phase 1: build - collect edges and mark non-manifold edges immediately
-    for (let triIdx = 0; triIdx < data.triangleCount; triIdx++) {
-        const offset = triIdx * TRIANGLE_STRIDE;
-        const ia = data.triangleBuffer[offset + OFFSET_INDEX_A];
-        const ib = data.triangleBuffer[offset + OFFSET_INDEX_B];
-        const ic = data.triangleBuffer[offset + OFFSET_INDEX_C];
+    // phase 1: build - find the first use of each edge
+    for (let edge = 0; edge < edgeCount; edge++) {
+        const from = edgeVertex(data, edge, 0);
+        const to = edgeVertex(data, edge, 1);
+        const lo = from < to ? from : to;
+        const hi = from < to ? to : from;
 
-        // process three edges: AB (bit 0), BC (bit 1), CA (bit 2)
-        processEdge(data, edgeMap, ia, ib, triIdx, 0b001);
-        processEdge(data, edgeMap, ib, ic, triIdx, 0b010);
-        processEdge(data, edgeMap, ic, ia, triIdx, 0b100);
+        let slot = hash(lo, hi, 0) & (slots.length - 1);
+        let first = slots[slot];
+        while (first !== EMPTY_SLOT) {
+            const firstFrom = edgeVertex(data, first, 0);
+            const firstTo = edgeVertex(data, first, 1);
+            if ((firstFrom === lo && firstTo === hi) || (firstFrom === hi && firstTo === lo)) break;
+            slot = (slot + 1) & (slots.length - 1);
+            first = slots[slot];
+        }
+
+        if (first === EMPTY_SLOT) {
+            slots[slot] = edge;
+            secondUse[edge] = BOUNDARY_EDGE;
+        } else {
+            secondUse[first] = secondUse[first] === BOUNDARY_EDGE ? edge : SETTLED_EDGE;
+            secondUse[edge] = SETTLED_EDGE;
+        }
     }
 
     // phase 2: process - check manifold edges for smoothness
-    for (const refs of edgeMap.values()) {
-        // only process manifold edges (exactly 2 triangles share this edge)
-        if (refs.count !== 2) {
-            // boundary edges (count === 1) and non-manifold edges (count > 2) remain active
+    for (let edge0 = 0; edge0 < edgeCount; edge0++) {
+        const edge1 = secondUse[edge0];
+        if (edge1 < 0) {
             continue;
         }
 
-        // unpack triangle indices and edge masks
-        const triIdx0 = refs.tri0 >>> 3;
-        const edgeMask0 = refs.tri0 & 0b111;
-        const triIdx1 = refs.tri1 >>> 3;
-        const edgeMask1 = refs.tri1 & 0b111;
+        const triIdx0 = Math.floor(edge0 / 3);
+        const edgeMask0 = 1 << (edge0 - triIdx0 * 3);
+        const triIdx1 = Math.floor(edge1 / 3);
+        const edgeMask1 = 1 << (edge1 - triIdx1 * 3);
 
         // retrieve triangle normals
         const offset0 = triIdx0 * TRIANGLE_STRIDE;
@@ -329,11 +383,9 @@ function computeActiveEdges(data: TriangleMeshData, cosThreshold: number): void 
         _normal1[1] = data.triangleBuffer[offset1 + OFFSET_NORMAL_Y];
         _normal1[2] = data.triangleBuffer[offset1 + OFFSET_NORMAL_Z];
 
-        // edge direction as wound by the first triangle: AB (bit 0), BC (bit 1), CA (bit 2)
-        const edgeStart = edgeMask0 === 0b001 ? OFFSET_INDEX_A : edgeMask0 === 0b010 ? OFFSET_INDEX_B : OFFSET_INDEX_C;
-        const edgeEnd = edgeMask0 === 0b001 ? OFFSET_INDEX_B : edgeMask0 === 0b010 ? OFFSET_INDEX_C : OFFSET_INDEX_A;
-        const edgeStartIndex = data.triangleBuffer[offset0 + edgeStart];
-        const edgeEndIndex = data.triangleBuffer[offset0 + edgeEnd];
+        // edge direction as wound by the first triangle
+        const edgeStartIndex = edgeVertex(data, edge0, 0);
+        const edgeEndIndex = edgeVertex(data, edge0, 1);
         _edgeDirection[0] = data.positions[edgeEndIndex * 3] - data.positions[edgeStartIndex * 3];
         _edgeDirection[1] = data.positions[edgeEndIndex * 3 + 1] - data.positions[edgeStartIndex * 3 + 1];
         _edgeDirection[2] = data.positions[edgeEndIndex * 3 + 2] - data.positions[edgeStartIndex * 3 + 2];
@@ -351,42 +403,8 @@ function computeActiveEdges(data: TriangleMeshData, cosThreshold: number): void 
     }
 }
 
-/** process an edge during the build phase */
-function processEdge(
-    data: TriangleMeshData,
-    edgeMap: Map<number, EdgeRefs>,
-    ia: number,
-    ib: number,
-    triIdx: number,
-    edgeBit: number,
-): void {
-    const key = edgeKey(ia, ib);
-    let refs = edgeMap.get(key);
-
-    if (!refs) {
-        // first triangle using this edge
-        refs = { count: 1, tri0: (triIdx << 3) | edgeBit, tri1: 0 };
-        edgeMap.set(key, refs);
-    } else if (refs.count === 1) {
-        // second triangle - store it
-        refs.tri1 = (triIdx << 3) | edgeBit;
-        refs.count = 2;
-    } else {
-        // third or more triangle - non-manifold edge, mark as active immediately
-        // don't store the reference, just mark the edge as active
-        const offset = triIdx * TRIANGLE_STRIDE;
-        data.triangleBuffer[offset + OFFSET_ACTIVE_EDGES] |= edgeBit;
-        refs.count++;
-    }
-}
-
-/**
- * compute a unique numeric key for an edge using bit-packing.
- * uses 26 bits per vertex index, supporting up to 67,108,864 vertices per mesh.
- */
-function edgeKey(ia: number, ib: number): number {
-    const lo = ia < ib ? ia : ib;
-    const hi = ia < ib ? ib : ia;
-    // 2^26 = 67,108,864 - pack two 26-bit indices into safe integer range
-    return lo * 67108864 + hi;
+/** the vertex a triangle's edge starts at (end 0) or ends at (end 1) */
+function edgeVertex(data: TriangleMeshData, edge: number, end: number): number {
+    const triIdx = Math.floor(edge / 3);
+    return data.triangleBuffer[triIdx * TRIANGLE_STRIDE + OFFSET_INDEX_A + ((edge - triIdx * 3 + end) % 3)];
 }
