@@ -49,6 +49,6 @@ export declare function create(o: TriangleMeshShapeSettings): TriangleMeshShape;
 export declare const def: import("./shapes").ShapeDef<TriangleMeshShape>;
 /**
  * {@link castRayVsTriangleMesh} for a mesh body where it stands (unscaled): reads the ray and the
- * pose from their vectors instead of taking them as twenty floats
+ * pose from their vectors instead of taking them as twenty floats. public api, the library itself does not call it
  */
 export declare function castRayVsTriangleMeshBody(collector: CastRayCollector, settings: CastRaySettings, origin: Vec3, direction: Vec3, length: number, shape: TriangleMeshShape, position: Vec3, quaternion: Quat): void;

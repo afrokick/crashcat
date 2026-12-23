@@ -137,6 +137,12 @@ export type CollideShapeVsShapeFn = (collector: CollideShapeCollector, settings:
 export type CastShapeVsShapeFn = (collector: CastShapeCollector, settings: CastShapeSettings, shapeA: Shape, subShapeIdA: number, subShapeIdBitsA: number, posAX: number, posAY: number, posAZ: number, quatAX: number, quatAY: number, quatAZ: number, quatAW: number, scaleAX: number, scaleAY: number, scaleAZ: number, dispAX: number, dispAY: number, dispAZ: number, shapeB: Shape, subShapeIdB: number, subShapeIdBitsB: number, posBX: number, posBY: number, posBZ: number, quatBX: number, quatBY: number, quatBZ: number, quatBW: number, scaleBX: number, scaleBY: number, scaleBZ: number) => void;
 type OptionalShapeDef = 'computeMassProperties' | 'convex' | 'getInnerRadius' | 'getLeafShape' | 'getSubShapeTransformedShape';
 export type ShapeDefOptions<S extends ShapeBase> = Omit<ShapeDef<S>, OptionalShapeDef> & Partial<Pick<ShapeDef<S>, OptionalShapeDef>>;
+/**
+ * define a shape def - ensures consistent shape.
+ *
+ * a module-level def marks this call as pure as well as the function around it: some bundlers inline that function before
+ * they shake the tree, and a call without its own mark would then keep the def and everything it refers to
+ */
 export declare function defineShape<S extends ShapeBase>(shapeDef: ShapeDefOptions<S>): ShapeDef<S>;
 export type ComputeMassPropertiesImpl<S extends ShapeBase> = (out: MassProperties, shape: S) => void;
 export type GetSurfaceNormalImpl<S extends ShapeBase> = (ioResult: SurfaceNormalResult, shape: S, subShapeId: number) => void;
@@ -217,6 +223,8 @@ export declare function getShapeSurfaceNormal(out: Vec3, shape: Shape, position:
 export declare function computeMassProperties(out: MassProperties, shape: Shape): MassProperties;
 /**
  * Computes the supporting face, takes a local-space direction and returns face vertices in world space.
+ * A handler that has reached a convex leaf passes the empty id: the leaf has no sub shapes to look up, and its own id is
+ * for v8 a heap allocation per call.
  * @param out output face with vertices in world space
  * @param shape shape to query
  * @param subShapeId sub-shape ID

@@ -106,21 +106,16 @@ export declare function calculateConstraintPropertiesWithSettingsForMotor(part: 
 /** apply warm start impulse from previous frame */
 export declare function warmStart(part: AngleConstraintPart, bodyA: RigidBody, bodyB: RigidBody, warmStartImpulseRatio: number): void;
 /**
- * Solve the velocity constraint.
+ * Solve the velocity constraint, with the impulse limits (N m s) read from part.minLambda / part.maxLambda.
  * Enforces d/dt C(...) = 0 where C is the constraint equation.
+ *
+ * The limits are often computed per call (torque * deltaTime); passing them as arguments to a call the
+ * engine does not inline allocates a boxed number for each, once per velocity iteration.
  * @param part the constraint part
  * @param bodyA first body
  * @param bodyB second body
  * @param worldSpaceAxis axis of rotation (normalized)
- * @param minLambda minimum angular impulse (N m s)
- * @param maxLambda maximum angular impulse (N m s)
  * @returns true if impulse was applied
- */
-export declare function solveVelocityConstraint(part: AngleConstraintPart, bodyA: RigidBody, bodyB: RigidBody, worldSpaceAxis: Vec3, minLambda: number, maxLambda: number): boolean;
-/**
- * Same as solveVelocityConstraint, with the impulse limits read from part.minLambda / part.maxLambda.
- * The limits are often computed per call (torque * deltaTime); passing them as arguments to a call the
- * engine does not inline allocates a boxed number for each, once per velocity iteration.
  */
 export declare function solveVelocityConstraintWithLimits(part: AngleConstraintPart, bodyA: RigidBody, bodyB: RigidBody, worldSpaceAxis: Vec3): boolean;
 /**

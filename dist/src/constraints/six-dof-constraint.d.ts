@@ -95,9 +95,15 @@ export type SixDOFConstraintSettings = {
 };
 /** Create a SixDOF constraint */
 export declare function create(world: World, settings: SixDOFConstraintSettings): SixDOFConstraint;
-/** Remove a SixDOF constraint */
+/**
+ * Remove a SixDOF constraint.
+ *
+ * constraint objects are pooled: once a constraint is removed, by this or with either of its bodies, a reference to it is
+ * dead. removing a dead reference does nothing until a later `create` reuses the object, then it removes that new constraint.
+ * where a constraint can be removed elsewhere, keep its `id` and look it up with `get` first
+ */
 export declare function remove(world: World, constraint: SixDOFConstraint): void;
-/** Get SixDOF constraint by id */
+/** Get SixDOF constraint by id. undefined once that constraint is removed, also when its object is reused */
 export declare function get(world: World, id: ConstraintId): SixDOFConstraint | undefined;
 /** Set translation limits */
 export declare function setTranslationLimits(constraint: SixDOFConstraint, limitMin: Vec3, limitMax: Vec3): void;

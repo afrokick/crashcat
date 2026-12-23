@@ -190,16 +190,15 @@ export declare function warmStartLambda(part: AxisConstraintPart, warmStartRatio
 /**
  * Apply warm start impulse from previous frame.
  * Call this once before velocity iterations.
+ * Uses the bodies' actual inverse mass.
  *
  * @param part the constraint part
  * @param bodyA first body
  * @param bodyB second body
- * @param invMassA inverse mass of body A
- * @param invMassB inverse mass of body B
  * @param axis constraint axis (same as used in calculateConstraintProperties)
  * @param warmStartRatio scale factor for warm start (dt_new / dt_old)
  */
-export declare function warmStart(part: AxisConstraintPart, bodyA: RigidBody, bodyB: RigidBody, invMassA: number, invMassB: number, axis: Vec3, warmStartRatio: number): void;
+export declare function warmStart(part: AxisConstraintPart, bodyA: RigidBody, bodyB: RigidBody, axis: Vec3, warmStartRatio: number): void;
 /**
  * Solve velocity constraint (one iteration).
  * Standard version - uses body's actual inverse mass.
@@ -214,6 +213,11 @@ export declare function warmStart(part: AxisConstraintPart, bodyA: RigidBody, bo
  * @returns True if impulse was applied
  */
 export declare function solveVelocityConstraint(part: AxisConstraintPart, bodyA: RigidBody, bodyB: RigidBody, axis: Vec3, minLambda: number, maxLambda: number): boolean;
+/**
+ * Same as solveVelocityConstraint, with the limits in a list: [minLambda, maxLambda].
+ * This is too large to be inlined, where a fractional number as an argument is a heap allocation, once per velocity iteration.
+ */
+export declare function solveVelocityConstraintWithLimits(part: AxisConstraintPart, bodyA: RigidBody, bodyB: RigidBody, axis: Vec3, limits: number[]): boolean;
 /**
  * Calculate what the total lambda would be (without applying impulse).
  * Part 1 of two-step solve process.

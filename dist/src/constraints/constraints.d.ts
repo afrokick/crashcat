@@ -93,7 +93,7 @@ export type ConstraintDef<C extends ConstraintBase = ConstraintBase> = {
 };
 /** options for defining a user constraint */
 export type ConstraintDefOptions<C extends ConstraintBase> = ConstraintDef<C>;
-/** define a user constraint def - ensures consistent shape */
+/** define a user constraint def - ensures consistent shape. a module-level def is marked as pure like a shape's, see `defineShape` */
 export declare function defineConstraint<C extends ConstraintBase>(options: ConstraintDefOptions<C>): ConstraintDef<C>;
 /** global registry of constraint definitions keyed by ConstraintType */
 export declare const constraintDefs: Partial<Record<ConstraintType, ConstraintDef>>;

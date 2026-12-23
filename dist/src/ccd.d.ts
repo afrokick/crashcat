@@ -9,6 +9,10 @@ export type CCD = {
     ccdBodies: CCDBody[];
     /** indices into ccdBodies in time of impact order, so the records and every body's ccdBodyIndex stay put */
     order: number[];
+    /** @internal the list behind ccdBodies, kept between steps. see clear */
+    ccdBodyStorage: CCDBody[];
+    /** @internal the list behind order */
+    orderStorage: number[];
 };
 /**
  * CCD body data for one frame.
@@ -50,5 +54,10 @@ export declare const ccdBodyPool: {
 };
 /** clear CCD state for a new physics step, clears state from previous frame */
 export declare function clear(state: CCD, bodies: Bodies): void;
+/**
+ * whether a point moved by the displacement meets the box: rayHitsBox3 of a ray of the displacement itself and length 1.
+ * the vectors are passed whole, as their numbers would be a heap allocation each in a call that is not inlined
+ */
+export declare function sweepHitsBox(origin: Vec3, displacement: Vec3, box: Box3): boolean;
 /** compute AABB that encompasses both start and end positions (swept AABB) */
 export declare function computeSweptAABB(out: Box3, body: RigidBody, displacement: Vec3): void;

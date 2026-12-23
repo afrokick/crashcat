@@ -19,11 +19,16 @@ export type TriangleMeshData = {
     triangleCount: number;
     /**
      * per-triangle mesh-local aabbs [minX, minY, minZ, maxX, maxY, maxZ, ...], 6 per triangle.
-     * derived at build time (after the bvh build finalizes triangle order) so cast queries
+     * derived by the bvh build, which reorders them along with the triangles, so cast queries
      * read them instead of recomputing from the vertex indices per query.
      */
     triangleAABBs: number[];
 };
+/**
+ * a list of `length` numbers to be overwritten, which v8 stores as doubles from the start: filled with a whole number, or
+ * not filled, it would be copied at its first fraction
+ */
+export declare function createDoubles(length: number): number[];
 /** get triangle vertex indices */
 export declare function getTriangleIndices(out: [number, number, number], data: TriangleMeshData, triIdx: number): void;
 /** get triangle vertex positions */
@@ -38,11 +43,11 @@ export declare function getActiveEdges(data: TriangleMeshData, triIdx: number): 
 export declare function setActiveEdges(data: TriangleMeshData, triIdx: number, activeEdges: number): void;
 /** get material id */
 export declare function getMaterialId(data: TriangleMeshData, triIdx: number): number;
-/** fill data.triangleAABBs from the (final, post-bvh-build) triangle buffer */
+/** fill data.triangleAABBs from the triangle buffer */
 export declare function precomputeTriangleAABBs(data: TriangleMeshData): void;
 /** calculate triangle aabb from vertices */
 export declare function calculateTriangleAABB(out: Box3, data: TriangleMeshData, triIdx: number): void;
 /** calculate triangle centroid from vertices */
 export declare function calculateTriangleCentroid(out: Vec3, data: TriangleMeshData, triIdx: number): void;
-/** swap two triangles */
+/** swap two triangles. their aabbs are left to the caller */
 export declare function swapTriangles(data: TriangleMeshData, indexA: number, indexB: number): void;

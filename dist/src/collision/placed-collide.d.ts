@@ -29,3 +29,5 @@ export declare function collidePlaced(collector: CollideShapeCollector, settings
 export declare function readPlacement(position: Vec3, quaternion: Quat, scale: Vec3, p: Placements, offset: number): void;
 /** write the placements of two bodies, each with its whole shape */
 export declare function placeBodies(bodyA: RigidBody, bodyB: RigidBody): Placements;
+/** write the placements of a whole shape on its own and of a body with its whole shape */
+export declare function placeShapeAndBody(position: Vec3, quaternion: Quat, scale: Vec3, body: RigidBody): Placements;

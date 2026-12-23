@@ -72,6 +72,7 @@ export type { ContactManifold } from './manifold/index.js';
 export { getWorldSpaceContactPointOnA, getWorldSpaceContactPointOnB } from './manifold/manifold.js';
 export type { Pairs } from './pairs.js';
 export * as pairs from './pairs.js';
+export { castShapeVsShape, setCastShapeFn } from './public-casts.js';
 export * from './query.js';
 export * from './register.js';
 export * from './register-all.js';

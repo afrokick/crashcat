@@ -34,11 +34,18 @@ export type TriangleMeshBVH = {
     buffer: number[];
     /** for an unscaled mesh, the one leaf that holds every possible hit of a ray, or 0 for a full traversal */
     rayLeaf?: (x: number, z: number, endX: number, endZ: number) => number;
+    /**
+     * the same as rayLeaf, and used instead of it, with the ray's ends in one list `[x, z, endX, endZ]`: as arguments of a
+     * call that v8 does not inline they are four heap allocations per ray. the list is reused, so it is only valid
+     * during the call
+     */
+    segmentLeaf?: (segment: number[]) => number;
 };
 /** get triangle start index (leaf only) */
 export declare function nodeTriStart(buffer: number[], offset: number): number;
 /** get triangle count (leaf only). Decodes from negative flag. */
 export declare function nodeTriCount(buffer: number[], offset: number): number;
+/** builds the bvh of a mesh. reorders the mesh's triangles and gives the mesh a new list of their aabbs in that order */
 export declare function build(data: TriangleMeshData, settings: BvhBuildSettings): TriangleMeshBVH;
 export type TriangleMeshBvhStats = {
     nodeCount: number;

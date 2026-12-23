@@ -81,9 +81,7 @@ export declare function initialize(state: EpaConvexHullBuilderState, idx1: numbe
 export declare function hasNextTriangle(state: EpaConvexHullBuilderState): boolean;
 export declare function peekClosestTriangleInQueue(state: EpaConvexHullBuilderState): number;
 export declare function popClosestTriangleFromQueue(state: EpaConvexHullBuilderState): number;
-export declare function findFacingTriangle(state: EpaConvexHullBuilderState, points: number[], offset: number, outBestDistSq: {
-    value: number;
-}): number;
+export declare function findFacingTriangle(state: EpaConvexHullBuilderState, points: number[], offset: number): number;
 export declare function freeTriangle(state: EpaConvexHullBuilderState, tri: number): void;
 export declare function unlinkTriangle(state: EpaConvexHullBuilderState, tri: number): void;
 export declare function findEdge(state: EpaConvexHullBuilderState, facingTriangle: number, pointOffset: number): boolean;

@@ -9,6 +9,8 @@ export type BodyVisitor = {
      * omit it, and castRay then falls back to no distance pruning.
      */
     earlyOutFraction?: number;
+    /** set by a visitor that does not read the fraction: a cast then leaves it out, as passing one is a heap allocation */
+    ignoresFraction?: boolean;
     /** called when visiting a body; a cast also gives the fraction of the cast where it entered the body's bounds */
     visit(body: RigidBody, fraction?: number): void;
 };
