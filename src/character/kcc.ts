@@ -29,7 +29,9 @@ import {
     shapeDefs,
     transformScale,
 } from '../shapes/shapes';
+import { clearArray } from '../utils/clear-array';
 import { createFace } from '../utils/face';
+import { sortShortList } from '../utils/sort-short-list';
 import type { World } from '../world';
 
 const ignoreSingleBodyChainedBodyFilterState = {
@@ -220,7 +222,7 @@ export type GroundInfo = {
     // TODO: shape material id
 };
 
-/** per-contact behavior settings, can be modified in listener callbacks to customize contact behavior */
+/** per-contact behavior settings, can be modified in listener callbacks to customize contact behavior. valid during the callback, they are reused */
 export type CharacterContactSettings = {
     /** can body push character? */
     canPushCharacter: boolean;
@@ -573,15 +575,14 @@ function createListenerContactsPool(capacity: number = DEFAULT_LISTENER_CONTACTS
     return pool;
 }
 
-/** acquires an entry for (bodyId, subShapeId), resets it, and adds it to the live list */
-function acquireListenerContact(pool: ListenerContactsPool, bodyId: BodyId, subShapeId: number): ListenerContactValue {
+/** takes an entry for (bodyId, subShapeId) from the free list and resets it. the caller puts it into one of the lists */
+function takeListenerContact(pool: ListenerContactsPool, bodyId: BodyId, subShapeId: number): ListenerContactValue {
     const value = pool.free.pop() ?? createListenerContactValue();
     value.bodyId = bodyId;
     value.subShapeId = subShapeId;
     value.count = 0;
     value.settings.canPushCharacter = true;
     value.settings.canReceiveImpulses = true;
-    pool.live.push(value);
     return value;
 }
 
@@ -590,7 +591,7 @@ function releaseAllListenerContacts(pool: ListenerContactsPool): void {
     for (let i = 0; i < pool.live.length; i++) {
         pool.free.push(pool.live[i]);
     }
-    pool.live.length = 0;
+    clearArray(pool.live);
 }
 
 /** finds a live entry by full body id + sub-shape id, returns null if not found */
@@ -654,7 +655,7 @@ function releaseAllContacts(contacts: CharacterContact[]): void {
     for (let i = 0; i < contacts.length; i++) {
         _contactsPool.push(contacts[i]);
     }
-    contacts.length = 0;
+    clearArray(contacts);
 }
 
 /** releases a single contact at index back to free list (swap-remove for O(1)) */
@@ -682,7 +683,7 @@ function releaseAllConstraints(constraints: CharacterConstraint[]): void {
     for (let i = 0; i < constraints.length; i++) {
         _constraintsPool.push(constraints[i]);
     }
-    constraints.length = 0;
+    clearArray(constraints);
 }
 
 /**
@@ -1233,14 +1234,17 @@ const characterCastCollector = /* @__PURE__ */ (() => ({
  */
 function compareContactsForDeterminism(a: CharacterContact, b: CharacterContact): number {
     if (a.bodyId !== b.bodyId) {
-        return a.bodyId - b.bodyId;
+        return a.bodyId < b.bodyId ? -1 : 1;
     }
-    return a.subShapeId - b.subShapeId;
+    if (a.subShapeId !== b.subShapeId) {
+        return a.subShapeId < b.subShapeId ? -1 : 1;
+    }
+    return 0;
 }
 
 /** sorts contacts for determinism, ensures identical ordering across frames/runs */
 function sortContacts(contacts: CharacterContact[]): void {
-    contacts.sort(compareContactsForDeterminism);
+    sortShortList(contacts, compareContactsForDeterminism);
 }
 
 const SCALE_V1 = /* @__PURE__ */ vec3.fromValues(1, 1, 1);
@@ -1544,7 +1548,6 @@ function validateMovement(
     filter.bodyFilter = ignoreSingleBodyChainedBodyFilter;
 
     // cast shape through broadphase
-    const scale = vec3.fromValues(1, 1, 1);
     query.castShape(
         world,
         characterCastCollector,
@@ -1552,7 +1555,7 @@ function validateMovement(
         character.shape,
         _getContacts_shapePos,
         character.quaternion,
-        scale,
+        SCALE_V1,
         displacement,
         filter,
     );
@@ -1693,7 +1696,7 @@ function getFirstContactForSweep(
         character.shape,
         _getContacts_shapePos,
         character.quaternion,
-        _sweep_unitScale,
+        SCALE_V1,
         displacement,
         filter,
     );
@@ -1707,8 +1710,6 @@ function getFirstContactForSweep(
     characterCastCollector.reset();
     return hasHit;
 }
-
-const _sweep_unitScale = /* @__PURE__ */ vec3.fromValues(1, 1, 1);
 
 /**
  * Removes contacts with opposing penetration normals.
@@ -1724,7 +1725,7 @@ const _sweep_unitScale = /* @__PURE__ */ vec3.fromValues(1, 1, 1);
  * @param outIgnored array to receive ignored contacts
  */
 function removeConflictingContacts(contacts: CharacterContact[], characterPadding: number, outIgnored: CharacterContact[]): void {
-    outIgnored.length = 0;
+    clearArray(outIgnored);
 
     // only use this algorithm if penetrating further than this threshold
     // (due to numerical precision we can always penetrate a little)
@@ -1978,6 +1979,8 @@ function applyImpulseToBody(
     rigidBody.addImpulseAtPosition(world, body, _applyImpulse_worldImpulse, contact.position);
 }
 
+/** the first numPreviousConstraints of them count */
+const _solveConstraints_previousConstraints: CharacterConstraint[] = [];
 const _solveConstraints_newVelocity = /* @__PURE__ */ vec3.create();
 const _solveConstraints_edgeDirection = /* @__PURE__ */ vec3.create();
 const _solveConstraints_lastVelocity = /* @__PURE__ */ vec3.create();
@@ -2043,13 +2046,13 @@ function compareConstraints(a: CharacterConstraint, b: CharacterConstraint): num
     // note: because we add velocity to penetrating contacts, this also resolves contacts that penetrate the most
     if (a.toi <= 0 && b.toi <= 0) {
         if (a.projectedVelocity !== b.projectedVelocity) {
-            return b.projectedVelocity - a.projectedVelocity; // Descending (highest first)
+            return b.projectedVelocity < a.projectedVelocity ? -1 : 1; // Descending (highest first)
         }
     }
 
     // then sort on time of impact
     if (a.toi !== b.toi) {
-        return a.toi - b.toi;
+        return a.toi < b.toi ? -1 : 1;
     }
 
     // as a tie breaker, sort by motion type (dynamic first, static last)
@@ -2158,7 +2161,7 @@ function solveConstraints(
     vec3.copy(_solveConstraints_lastVelocity, velocity);
 
     // track previous constraints for two-plane intersection
-    const previousConstraints: CharacterConstraint[] = [];
+    let numPreviousConstraints = 0;
 
     let timeSimulated = 0;
 
@@ -2169,7 +2172,7 @@ function solveConstraints(
         }
 
         /* sort constraints by priority */
-        constraints.sort(compareConstraints);
+        sortShortList(constraints, compareConstraints);
 
         /* find first valid constraint (one we're moving toward within time remaining) */
         let activeConstraint: CharacterConstraint | null = null;
@@ -2243,7 +2246,7 @@ function solveConstraints(
 
         // if we've moved significantly, clear all previous contacts
         if (moveTime > 1e-4) {
-            previousConstraints.length = 0;
+            numPreviousConstraints = 0;
         }
 
         /* handle steep slope - cancel velocity towards slope before computing sliding velocity */
@@ -2281,7 +2284,8 @@ function solveConstraints(
         let highestPenetration = 0;
         let otherConstraint: CharacterConstraint | null = null;
 
-        for (const prevConstraint of previousConstraints) {
+        for (let i = 0; i < numPreviousConstraints; i++) {
+            const prevConstraint = _solveConstraints_previousConstraints[i];
             if (prevConstraint === activeConstraint) continue;
 
             // calculate how much we will penetrate if we move in this direction
@@ -2346,7 +2350,7 @@ function solveConstraints(
 
         /* update velocity */
         vec3.copy(velocity, _solveConstraints_newVelocity);
-        previousConstraints.push(activeConstraint);
+        _solveConstraints_previousConstraints[numPreviousConstraints++] = activeConstraint;
 
         // early out conditions
         // check if constraint has no pushing velocity and character velocity is near zero
@@ -2450,11 +2454,7 @@ function updateSupportingContact(
         // validate and add contact
         // note: settings are discarded, canPushCharacter keeps its default value
         if (validateContact(world, character, contact, listener)) {
-            const dummySettings: CharacterContactSettings = {
-                canPushCharacter: true,
-                canReceiveImpulses: true,
-            };
-            contactAdded(world, character, contact, listener, dummySettings);
+            contactAdded(world, character, contact, listener);
             contact.hadCollision = true;
         } else {
             contact.wasDiscarded = true;
@@ -2627,7 +2627,7 @@ function updateSupportingContact(
                 // solve displacement using these constraints with -up velocity
                 // this checks if we would move at all when "falling"
                 vec3.negate(_updateSupporting_downVelocity, character.up);
-                _updateSupporting_ignoredContacts.length = 0;
+                clearArray(_updateSupporting_ignoredContacts);
 
                 const timeSimulated = solveConstraints(
                     world,
@@ -2845,7 +2845,7 @@ function moveShape(
         const contacts = outContacts;
 
         /* remove conflicting contacts (opposing penetration normals) */
-        _moveShape_ignoredContacts.length = 0;
+        clearArray(_moveShape_ignoredContacts);
         removeConflictingContacts(contacts, character.characterPadding, _moveShape_ignoredContacts);
 
         /* convert contacts to constraints */
@@ -2908,11 +2908,12 @@ function moveShape(
  */
 function resetContactTracking(character: KCC): void {
     // mark all current contacts with hadCollision as "not seen this frame"
+    const pool = character.listenerContacts;
     const contacts = character.contacts;
     for (let i = 0; i < contacts.length; i++) {
         const contact = contacts[i];
         if (contact.hadCollision) {
-            acquireListenerContact(character.listenerContacts, contact.bodyId, contact.subShapeId);
+            pool.live.push(takeListenerContact(pool, contact.bodyId, contact.subShapeId));
         }
     }
 }
@@ -2950,6 +2951,9 @@ function validateContact(
     );
 }
 
+/** what contactAdded returns without a listener */
+const DEFAULT_CONTACT_SETTINGS: CharacterContactSettings = { canPushCharacter: true, canReceiveImpulses: true };
+
 const _contactAdded_negatedNormal = /* @__PURE__ */ vec3.create();
 
 /**
@@ -2958,69 +2962,58 @@ const _contactAdded_negatedNormal = /* @__PURE__ */ vec3.create();
  * @param character the character controller
  * @param contact the contact being processed
  * @param listener optional listener for callbacks
- * @param ioSettings contact settings (modified by callback)
+ * @returns contact settings as the callback left them, to be read right away: they belong to the tracked contact
  */
 function contactAdded(
     world: World,
     character: KCC,
     contact: CharacterContact,
     listener: CharacterListener | undefined,
-    ioSettings: CharacterContactSettings,
-): void {
+): CharacterContactSettings {
     if (!listener) {
-        return;
+        return DEFAULT_CONTACT_SETTINGS;
     }
 
-    const tracked = findListenerContact(character.listenerContacts, contact.bodyId, contact.subShapeId);
+    const pool = character.listenerContacts;
+    const tracked = findListenerContact(pool, contact.bodyId, contact.subShapeId);
+
+    // one callback per contact, the later calls get the settings it left
+    if (tracked && ++tracked.count !== 1) {
+        return tracked.settings;
+    }
+
+    // the callback gets the settings of an entry that is in no list yet: one that throws leaves the tracked contacts alone
+    const value = takeListenerContact(pool, contact.bodyId, contact.subShapeId);
+
+    // a contact known from before was persisted, a new one is added
+    const callback = tracked ? listener.onContactPersisted : listener.onContactAdded;
+    if (callback) {
+        const body = rigidBody.get(world, contact.bodyId);
+        if (body) {
+            // negate contactNormal: storage points toward character,
+            // callbacks expect normal pointing away (into surface)
+            callback.call(
+                listener,
+                character,
+                body,
+                contact.subShapeId,
+                contact.position,
+                vec3.negate(_contactAdded_negatedNormal, contact.contactNormal),
+                value.settings,
+            );
+        }
+    }
 
     if (tracked) {
-        // contact was known from before - fire onContactPersisted (max 1 per contact)
-        if (++tracked.count === 1) {
-            if (listener.onContactPersisted) {
-                const body = rigidBody.get(world, contact.bodyId);
-                if (body) {
-                    // negate contactNormal: storage points toward character,
-                    // callbacks expect normal pointing away (into surface)
-                    listener.onContactPersisted(
-                        character,
-                        body,
-                        contact.subShapeId,
-                        contact.position,
-                        vec3.negate(_contactAdded_negatedNormal, contact.contactNormal),
-                        ioSettings,
-                    );
-                }
-            }
-            tracked.settings.canPushCharacter = ioSettings.canPushCharacter;
-            tracked.settings.canReceiveImpulses = ioSettings.canReceiveImpulses;
-        } else {
-            // reuse settings from last call (avoid multiple callbacks for same contact)
-            ioSettings.canPushCharacter = tracked.settings.canPushCharacter;
-            ioSettings.canReceiveImpulses = tracked.settings.canReceiveImpulses;
-        }
-    } else {
-        // new contact - fire onContactAdded
-        if (listener.onContactAdded) {
-            const body = rigidBody.get(world, contact.bodyId);
-            if (body) {
-                // negate contactNormal: storage points toward character,
-                // callbacks expect normal pointing away (into surface)
-                listener.onContactAdded(
-                    character,
-                    body,
-                    contact.subShapeId,
-                    contact.position,
-                    vec3.negate(_contactAdded_negatedNormal, contact.contactNormal),
-                    ioSettings,
-                );
-            }
-        }
-        // insert into tracking pool
-        const value = acquireListenerContact(character.listenerContacts, contact.bodyId, contact.subShapeId);
-        value.count = 1;
-        value.settings.canPushCharacter = ioSettings.canPushCharacter;
-        value.settings.canReceiveImpulses = ioSettings.canReceiveImpulses;
+        tracked.settings.canPushCharacter = value.settings.canPushCharacter;
+        tracked.settings.canReceiveImpulses = value.settings.canReceiveImpulses;
+        pool.free.push(value);
+        return tracked.settings;
     }
+
+    value.count = 1;
+    pool.live.push(value);
+    return value.settings;
 }
 
 /**
@@ -3059,11 +3052,7 @@ function handleContact(
     contact.hadCollision = true;
 
     /* 3. send contact added event - settings will be modified by listener callback */
-    const settings: CharacterContactSettings = {
-        canPushCharacter: true,
-        canReceiveImpulses: true,
-    };
-    contactAdded(world, character, contact, listener, settings);
+    const settings = contactAdded(world, character, contact, listener);
 
     /* 4. store canPushCharacter from settings */
     contact.canPushCharacter = settings.canPushCharacter;
@@ -3534,11 +3523,7 @@ function moveToContact(
     setPosition(world, character, position);
 
     // trigger contact added callback
-    const settings: CharacterContactSettings = {
-        canPushCharacter: true,
-        canReceiveImpulses: true,
-    };
-    contactAdded(world, character, contact, listener, settings);
+    contactAdded(world, character, contact, listener);
 
     // get contacts at new position
     // use normalized velocity or zero vector
