@@ -50,7 +50,14 @@ import {
     stepSupportsEPA,
     stepSupportsGJK,
 } from '../collision/penetration';
-import { PLACEMENT_B, type Placements, placedCollideFn, readPlacement } from '../collision/placed-collide';
+import { placedCastFn, readDisplacement } from '../collision/placed-cast';
+import {
+    PLACEMENT_B,
+    PLACEMENT_DISPLACEMENT,
+    type Placements,
+    placedCollideFn,
+    readPlacement,
+} from '../collision/placed-collide';
 import {
     localPoint,
     localRay,
@@ -67,6 +74,7 @@ import { assert } from '../utils/assert';
 import { isScaleInsideOut, transformFaceWithMat4RotationTranslation, transformFaceWithMat4Scale } from '../utils/face';
 import {
     type CastRayVsShapeFn,
+    type CastShapeVsShapeFn,
     type CollidePointVsShapeFn,
     type CollideShapeVsShapeFn,
     defineShape,
@@ -748,38 +756,12 @@ const _castVsTriangleMesh_distances: number[] = [0.5, 0.5];
 
 const _castConvexVsTriangleMesh_subShapeIdBuilder = /* @__PURE__ */ subShape.builder();
 
-function castConvexVsTriangleMesh(
+function castConvexVsTriangleMeshPlaced(
     collector: CastShapeCollector,
     settings: CastShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    _subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    quatAX: number,
-    quatAY: number,
-    quatAZ: number,
-    quatAW: number,
-    scaleAX: number,
-    scaleAY: number,
-    scaleAZ: number,
-    displacementAX: number,
-    displacementAY: number,
-    displacementAZ: number,
     shapeB: Shape,
-    _subShapeIdB: number,
-    _subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    p: Placements,
 ): void {
     const meshShape = shapeB as TriangleMeshShape;
 
@@ -800,13 +782,15 @@ function castConvexVsTriangleMesh(
     const movementHint = state.activeEdgeMovementDirection;
     const castShapeHit = state.hit;
 
-    vec3.set(_castConvexVsTriangleMesh_posA, posAX, posAY, posAZ);
-    quat.set(_castConvexVsTriangleMesh_quatA, quatAX, quatAY, quatAZ, quatAW);
-    vec3.set(scaleA, scaleAX, scaleAY, scaleAZ);
-    vec3.set(_castConvexVsTriangleMesh_displacementA, displacementAX, displacementAY, displacementAZ);
-    vec3.set(_castConvexVsTriangleMesh_posB, posBX, posBY, posBZ);
-    quat.set(_castConvexVsTriangleMesh_quatB, quatBX, quatBY, quatBZ, quatBW);
-    vec3.set(scaleB, scaleBX, scaleBY, scaleBZ);
+    const subShapeIdA = p[0];
+    const subShapeIdB = p[PLACEMENT_B];
+    const subShapeIdBitsB = p[PLACEMENT_B + 1];
+    readPlacement(_castConvexVsTriangleMesh_posA, _castConvexVsTriangleMesh_quatA, scaleA, p, 0);
+    readPlacement(_castConvexVsTriangleMesh_posB, _castConvexVsTriangleMesh_quatB, scaleB, p, PLACEMENT_B);
+    readDisplacement(_castConvexVsTriangleMesh_displacementA, p);
+    const scaleBX = scaleB[0];
+    const scaleBY = scaleB[1];
+    const scaleBZ = scaleB[2];
 
     // transform A into B's local space (as castConvexVsConvex): rotation and translation only, A's
     // scale goes to its support
@@ -1047,8 +1031,8 @@ function castConvexVsTriangleMesh(
                 castShapeHit.penetrationDepth = penetrationDepth;
                 castShapeHit.subShapeIdA = subShapeIdA;
 
-                _castConvexVsTriangleMesh_subShapeIdBuilder.value = _subShapeIdB;
-                _castConvexVsTriangleMesh_subShapeIdBuilder.currentBit = _subShapeIdBitsB;
+                _castConvexVsTriangleMesh_subShapeIdBuilder.value = subShapeIdB;
+                _castConvexVsTriangleMesh_subShapeIdBuilder.currentBit = subShapeIdBitsB;
                 subShape.pushIndex(
                     _castConvexVsTriangleMesh_subShapeIdBuilder,
                     _castConvexVsTriangleMesh_subShapeIdBuilder,
@@ -1164,6 +1148,8 @@ function castConvexVsTriangleMesh(
         }
     }
 }
+
+const castConvexVsTriangleMesh: CastShapeVsShapeFn = /* @__PURE__ */ placedCastFn(castConvexVsTriangleMeshPlaced);
 
 const castTriangleMeshVsConvex = /* @__PURE__ */ reversedCastShapeVsShape(castConvexVsTriangleMesh);
 
@@ -2222,38 +2208,12 @@ function castSphereVsTriangleMeshAddHit(
  * Specialized cast function for sphere vs triangle mesh.
  * Direct geometric tests instead of GJK for 3-5x performance improvement.
  */
-function castSphereVsTriangleMesh(
+function castSphereVsTriangleMeshPlaced(
     collector: CastShapeCollector,
     settings: CastShapeSettings,
     shapeA: Shape,
-    subShapeIdA: number,
-    _subShapeIdBitsA: number,
-    posAX: number,
-    posAY: number,
-    posAZ: number,
-    _quatAX: number,
-    _quatAY: number,
-    _quatAZ: number,
-    _quatAW: number,
-    scaleAX: number,
-    _scaleAY: number,
-    _scaleAZ: number,
-    displacementAX: number,
-    displacementAY: number,
-    displacementAZ: number,
     shapeB: Shape,
-    subShapeIdB: number,
-    subShapeIdBitsB: number,
-    posBX: number,
-    posBY: number,
-    posBZ: number,
-    quatBX: number,
-    quatBY: number,
-    quatBZ: number,
-    quatBW: number,
-    scaleBX: number,
-    scaleBY: number,
-    scaleBZ: number,
+    p: Placements,
 ): void {
     const sphereShape = shapeA as SphereShape;
     const meshShape = shapeB as TriangleMeshShape;
@@ -2268,6 +2228,27 @@ function castSphereVsTriangleMesh(
     const state = getMeshCastState();
     const stackNodes = state.stackNodes;
     const stackDist = state.stackDist;
+
+    const subShapeIdA = p[0];
+    const posAX = p[2];
+    const posAY = p[3];
+    const posAZ = p[4];
+    const scaleAX = p[9];
+    const subShapeIdB = p[PLACEMENT_B];
+    const subShapeIdBitsB = p[PLACEMENT_B + 1];
+    const posBX = p[PLACEMENT_B + 2];
+    const posBY = p[PLACEMENT_B + 3];
+    const posBZ = p[PLACEMENT_B + 4];
+    const quatBX = p[PLACEMENT_B + 5];
+    const quatBY = p[PLACEMENT_B + 6];
+    const quatBZ = p[PLACEMENT_B + 7];
+    const quatBW = p[PLACEMENT_B + 8];
+    const scaleBX = p[PLACEMENT_B + 9];
+    const scaleBY = p[PLACEMENT_B + 10];
+    const scaleBZ = p[PLACEMENT_B + 11];
+    const displacementAX = p[PLACEMENT_DISPLACEMENT];
+    const displacementAY = p[PLACEMENT_DISPLACEMENT + 1];
+    const displacementAZ = p[PLACEMENT_DISPLACEMENT + 2];
 
     // calculate scaled sphere radius (assuming uniform scale)
     const sphereRadius = Math.abs(scaleAX) * sphereShape.radius + settings.extraConvexRadius;
@@ -2664,5 +2645,7 @@ function castSphereVsTriangleMesh(
         }
     }
 }
+
+const castSphereVsTriangleMesh: CastShapeVsShapeFn = /* @__PURE__ */ placedCastFn(castSphereVsTriangleMeshPlaced);
 
 const castTriangleMeshVsSphere = /* @__PURE__ */ reversedCastShapeVsShape(castSphereVsTriangleMesh);

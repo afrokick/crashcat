@@ -6,7 +6,7 @@ set -e
 npx rolldown namespaces.js --format es --file dist/namespaces.js
 
 used="getVelocityAtPoint computeBoxVolume"
-unused="collideConvexVsConvexPlaced castConvexVsConvex setObjectLayer addForceAtPosition"
+unused="collideConvexVsConvexPlaced castConvexVsConvexPlaced setObjectLayer addForceAtPosition"
 
 fail=0
 

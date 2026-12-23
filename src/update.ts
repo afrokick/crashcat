@@ -6,7 +6,6 @@ import { MotionType } from './body/motion-type';
 import type { RigidBody } from './body/rigid-body';
 import * as rigidBody from './body/rigid-body';
 import * as rigidBodyStep from './body/rigid-body-step';
-import { EMPTY_SUB_SHAPE_ID } from './body/sub-shape';
 import type { BodyVisitor } from './broadphase/body-visitor';
 import * as broadphase from './broadphase/broadphase';
 import { SHAPE_CASTS, warnWithoutCasts } from './build-flags';
@@ -18,12 +17,12 @@ import {
     type CastShapeSettings,
     type CollideShapeCollector,
     type CollideShapeHit,
-    castShapeVsShape,
     copyCastShapeHit,
     createCastShapeHit,
     createDefaultCastShapeSettings,
     createDefaultCollideShapeSettings,
 } from './collision/narrowphase';
+import { castPlaced } from './collision/placed-cast';
 import { collidePlaced, placeBodies } from './collision/placed-collide';
 import { combineMaterial } from './constraints/combine-material';
 import * as axisConstraintPart from './constraints/constraint-part/axis-constraint-part';
@@ -1414,21 +1413,13 @@ const ccdBodyVisitor: BodyVisitor & {
         // the relative movement is the hint for the active edges
         vec3.copy(settings.activeEdgeMovementDirection, _ccd_relativeDisplacement);
 
-        // biome-ignore format: pretty
-        castShapeVsShape(
+        castPlaced(
             ccdCastShapeCollector,
             settings,
             this.bodyA.shape,
-            EMPTY_SUB_SHAPE_ID, 0,
-            this.bodyA.position[0], this.bodyA.position[1], this.bodyA.position[2],
-            this.bodyA.quaternion[0], this.bodyA.quaternion[1], this.bodyA.quaternion[2], this.bodyA.quaternion[3],
-            1, 1, 1,
-            _ccd_relativeDisplacement[0], _ccd_relativeDisplacement[1], _ccd_relativeDisplacement[2],
             bodyB.shape,
-            EMPTY_SUB_SHAPE_ID, 0,
-            bodyB.position[0], bodyB.position[1], bodyB.position[2],
-            bodyB.quaternion[0], bodyB.quaternion[1], bodyB.quaternion[2], bodyB.quaternion[3],
-            1, 1, 1,
+            _ccd_relativeDisplacement,
+            placeBodies(this.bodyA, bodyB),
         );
 
         // update visitor's early-out based on narrowphase result
