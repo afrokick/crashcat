@@ -38,8 +38,33 @@ export function subPositionStep(body: RigidBody, linearVelocityTimesDeltaTime: V
     if (allowedTranslation & 0b100) body.centerOfMassPosition[2] -= linearVelocityTimesDeltaTime[2];
 }
 
-const _addRotationStep_axis = /* @__PURE__ */ vec3.create();
-const _addRotationStep_rotation = /* @__PURE__ */ quat.create();
+const _turn_rotation = /* @__PURE__ */ quat.create();
+
+/** turns the body by the rotation vector, or back by it for a sign of -1 */
+function turn(body: RigidBody, rotationVector: Vec3, sign: number): void {
+    // The exact rotation, not the first-order R + 1/2 w R dt, which falls apart for a large step (a kinematic ragdoll
+    // driven to a new pose); normalized, or drift would make it stop being a rotation.
+    // written out: a fractional number passed to or returned from a call that is not inlined is a heap allocation
+    const x = rotationVector[0];
+    const y = rotationVector[1];
+    const z = rotationVector[2];
+    const len = Math.sqrt(x * x + y * y + z * z);
+    if (len > 1.0e-6) {
+        // the quaternion of the angle about the axis, which is the vector over its length
+        const invLen = 1 / len;
+        const halfAngle = sign * len * 0.5;
+        const sinHalfAngle = Math.sin(halfAngle);
+        const rotation = _turn_rotation;
+        rotation[0] = sinHalfAngle * (x * invLen);
+        rotation[1] = sinHalfAngle * (y * invLen);
+        rotation[2] = sinHalfAngle * (z * invLen);
+        rotation[3] = Math.cos(halfAngle);
+
+        // apply rotation: q' = rotation × q
+        quat.multiply(body.quaternion, rotation, body.quaternion);
+        quat.normalize(body.quaternion, body.quaternion);
+    }
+}
 
 /**
  * Turns the body by the rotation vector: a rotation of its length about its direction, before the current one,
@@ -49,20 +74,7 @@ const _addRotationStep_rotation = /* @__PURE__ */ quat.create();
  * @param angularVelocityTimesDeltaTime - Angular velocity × deltaTime (ω × dt)
  */
 export function addRotationStep(body: RigidBody, angularVelocityTimesDeltaTime: Vec3): void {
-    // The exact rotation, not the first-order R + 1/2 w R dt, which falls apart for a large step (a kinematic ragdoll
-    // driven to a new pose); normalized, or drift would make it stop being a rotation.
-    const len = vec3.length(angularVelocityTimesDeltaTime);
-    if (len > 1.0e-6) {
-        // axis = (ω × dt) / |ω × dt|
-        vec3.scale(_addRotationStep_axis, angularVelocityTimesDeltaTime, 1 / len);
-
-        // create rotation quaternion: q = (axis, angle)
-        quat.setAxisAngle(_addRotationStep_rotation, _addRotationStep_axis, len);
-
-        // apply rotation: q' = rotation × q
-        quat.multiply(body.quaternion, _addRotationStep_rotation, body.quaternion);
-        quat.normalize(body.quaternion, body.quaternion);
-    }
+    turn(body, angularVelocityTimesDeltaTime, 1);
 }
 
 /**
@@ -72,19 +84,7 @@ export function addRotationStep(body: RigidBody, angularVelocityTimesDeltaTime: 
  * @param angularVelocityTimesDeltaTime - Angular velocity × deltaTime (ω × dt)
  */
 export function subRotationStep(body: RigidBody, angularVelocityTimesDeltaTime: Vec3): void {
-    // See comment at addRotationStep
-    const len = vec3.length(angularVelocityTimesDeltaTime);
-    if (len > 1.0e-6) {
-        // axis = (ω × dt) / |ω × dt|
-        vec3.scale(_addRotationStep_axis, angularVelocityTimesDeltaTime, 1 / len);
-
-        // create rotation quaternion with negative angle: q = (axis, -angle)
-        quat.setAxisAngle(_addRotationStep_rotation, _addRotationStep_axis, -len);
-
-        // apply rotation: q' = rotation × q
-        quat.multiply(body.quaternion, _addRotationStep_rotation, body.quaternion);
-        quat.normalize(body.quaternion, body.quaternion);
-    }
+    turn(body, angularVelocityTimesDeltaTime, -1);
 }
 
 const _deriveTransform_shapeCenterOfMassInWorldSpace = /* @__PURE__ */ vec3.create();

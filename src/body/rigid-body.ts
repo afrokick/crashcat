@@ -1166,8 +1166,8 @@ export function bodiesShareConstraint(bodyA: RigidBody, bodyB: RigidBody): boole
     const shorter = bodyA.constraintIds.length <= bodyB.constraintIds.length ? bodyA.constraintIds : bodyB.constraintIds;
     const longer = bodyA.constraintIds.length <= bodyB.constraintIds.length ? bodyB.constraintIds : bodyA.constraintIds;
 
-    for (const id of shorter) {
-        if (longer.includes(id)) {
+    for (let i = 0; i < shorter.length; i++) {
+        if (longer.includes(shorter[i])) {
             return true;
         }
     }
@@ -1217,8 +1217,9 @@ export function wakeInAABB(world: World, aabb: Box3): void {
     broadphase.intersectAABB(world, aabb, _wakeInAABB_filter, wakeInAABBVisitor);
 
     // wake all collected bodies
-    for (const body of wakeInAABBVisitor.bodiesToWake) {
-        sleepModule.wake(world, body);
+    const { bodiesToWake } = wakeInAABBVisitor;
+    for (let i = 0; i < bodiesToWake.length; i++) {
+        sleepModule.wake(world, bodiesToWake[i]);
     }
 
     // cleanup
