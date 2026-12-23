@@ -552,3 +552,58 @@ export function rayHitsBox3(
 
     return true;
 }
+
+/**
+ * A box moving along a line, as one flat list for {@link setSweptBoxDistance}: center xyz, direction xyz, half extents xyz
+ * and length. Of no length, its direction is zero.
+ */
+export type SweptBox = number[];
+
+export function createSweptBox(): SweptBox {
+    return [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
+}
+
+/**
+ * {@link rayDistanceToBox3} of a moving box against the box at bounds[base], expanded by the half extents of the moving one,
+ * into out[index]: Infinity when they do not meet. the numbers go through lists: v8 allocates a heap number for each
+ * fractional argument and result of a call it does not inline, here for every node a cast visits
+ */
+export function setSweptBoxDistance(out: number[], index: number, box: SweptBox, bounds: number[], base: number): void {
+    const length = box[9];
+    let tMin = 0;
+    let tMax = length;
+
+    for (let axis = 0; axis < 3; axis++) {
+        const origin = box[axis];
+        const direction = box[3 + axis];
+        const halfExtent = box[6 + axis];
+        const min = bounds[base + axis] - halfExtent;
+        const max = bounds[base + 3 + axis] + halfExtent;
+
+        if (Math.abs(direction) < 1e-10) {
+            // the cast is parallel to the slab, which has to hold the origin
+            if (origin < min || origin > max) {
+                out[index] = Infinity;
+                return;
+            }
+        } else {
+            const invD = 1.0 / direction;
+            const t0 = (min - origin) * invD;
+            const t1 = (max - origin) * invD;
+
+            const tNear = t0 < t1 ? t0 : t1;
+            const tFar = t0 < t1 ? t1 : t0;
+
+            tMin = tNear > tMin ? tNear : tMin;
+            tMax = tFar < tMax ? tFar : tMax;
+
+            if (tMax < tMin) {
+                out[index] = Infinity;
+                return;
+            }
+        }
+    }
+
+    // a cast of no length reaching here starts inside the bounds
+    out[index] = length === 0 ? 0 : tMin / length;
+}

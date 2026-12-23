@@ -20,7 +20,7 @@ import {
 import {
     createPenetrationDepth,
     PenetrationDepthStatus,
-    penetrationCastShape,
+    penetrationCastShapeWithLimits,
     stepSupportsEPA,
     stepSupportsGJK,
 } from '../collision/penetration';
@@ -507,6 +507,8 @@ function collideConvexInA(
 const castConvex_supportA = /* @__PURE__ */ createSupport();
 const castConvex_supportB = /* @__PURE__ */ createSupport();
 
+/** see penetrationCastShapeWithLimits */
+const _castConvex_limits: number[] = [0.5, 0.5, 0.5, 0.5, 0.5];
 const _castConvex_gjkResult = /* @__PURE__ */ createGjkCastShapeResult();
 
 const _castConvex_inverseQuaternionB = /* @__PURE__ */ quat.create();
@@ -626,17 +628,19 @@ export function castConvexVsConvexLocal(
 
     // run GJK casting with EPA fallback for deep penetration in B's local space
     _castConvex_gjkResult.lambda = collector.earlyOutFraction;
-    penetrationCastShape(
+    const limits = _castConvex_limits;
+    limits[0] = settings.collisionTolerance;
+    limits[1] = supportA.convexRadius + settings.extraConvexRadius;
+    limits[2] = supportB.convexRadius;
+    limits[3] = collector.earlyOutFraction;
+    limits[4] = settings.penetrationTolerance;
+    penetrationCastShapeWithLimits(
         _castConvex_gjkResult,
         castTransform,
         supportA,
         supportB,
         displacementInB,
-        settings.collisionTolerance,
-        settings.penetrationTolerance,
-        supportA.convexRadius + settings.extraConvexRadius,
-        supportB.convexRadius,
-        collector.earlyOutFraction,
+        limits,
         settings.returnDeepestPoint,
     );
 

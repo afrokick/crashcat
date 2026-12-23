@@ -292,7 +292,16 @@ function createInvertedCollector() {
             shiftFace(hit.faceA, deltaX, deltaY, deltaZ);
             shiftFace(hit.faceB, deltaX, deltaY, deltaZ);
 
-            this.base.addHit(hit);
+            // the collector may start a cast of its own, which can go through this one too
+            const base = this.base;
+            const bodyIdB = this.bodyIdB;
+            const displacementX = this.reversedDisplacement[0];
+            const displacementY = this.reversedDisplacement[1];
+            const displacementZ = this.reversedDisplacement[2];
+            base.addHit(hit);
+            this.base = base;
+            this.bodyIdB = bodyIdB;
+            vec3.set(this.reversedDisplacement, displacementX, displacementY, displacementZ);
         },
         addMiss() {
             this.base.addMiss();

@@ -91,11 +91,11 @@ export function castRay(
     }
 }
 
-const _castShape_aabb = /* @__PURE__ */ box3.create();
 const _castShape_mat4 = /* @__PURE__ */ mat4.create();
 
 const CastShapeBodyVisitor = {
     shouldExit: false,
+    bounds: box3.create(),
     earlyOutFraction: 0,
     collector: null! as CastShapeCollector,
     settings: null! as CastShapeSettings,
@@ -206,16 +206,11 @@ export function castShape(
         return;
     }
 
-    const aabb = box3.copy(_castShape_aabb, shape.aabb);
-    const mat = mat4.fromRotationTranslationScale(_castShape_mat4, quaternion, position, scale);
-    box3.transformMat4(aabb, aabb, mat);
-    // grown by the extra convex radius the shape is cast with
-    box3.expandByMargin(aabb, aabb, settings.extraConvexRadius);
-
     if (_castShape_depth === _castShape_visitors.length) {
         _castShape_visitors.push({
             ...CastShapeBodyVisitor,
             shouldExit: false,
+            bounds: box3.create(),
             position: vec3.create(),
             quaternion: quat.create(),
             scale: vec3.create(),
@@ -224,6 +219,13 @@ export function castShape(
     }
     const visitor = _castShape_visitors[_castShape_depth];
     visitor.set(collector, settings, shape, position, quaternion, scale, displacement);
+
+    // kept with the visitor: the next broadphase layer is searched with it after a hit started a cast of its own
+    const aabb = box3.copy(visitor.bounds, shape.aabb);
+    const mat = mat4.fromRotationTranslationScale(_castShape_mat4, quaternion, position, scale);
+    box3.transformMat4(aabb, aabb, mat);
+    // grown by the extra convex radius the shape is cast with
+    box3.expandByMargin(aabb, aabb, settings.extraConvexRadius);
 
     _castShape_depth++;
     try {
