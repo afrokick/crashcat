@@ -2,7 +2,7 @@ import type { Mat4 } from 'math';
 import { type Quat, type Vec3 } from 'math';
 import type { Box3 } from 'math/shapes';
 import type { MassProperties } from '../body/mass-properties.js';
-import { type SubShapeId } from '../body/sub-shape.js';
+import type { SubShapeId } from '../body/sub-shape.js';
 import type { CastRayCollector, CastRaySettings } from '../collision/cast-ray-vs-shape.js';
 import type { CastShapeCollector, CastShapeSettings } from '../collision/cast-shape-vs-shape.js';
 import type { CollidePointCollector, CollidePointSettings } from '../collision/collide-point-vs-shape.js';

@@ -81,3 +81,15 @@ export declare function rayDistanceToBox3(originX: number, originY: number, orig
  * returns into labeled-break exits at each call site.
  */
 export declare function rayHitsBox3(originX: number, originY: number, originZ: number, dirX: number, dirY: number, dirZ: number, length: number, minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number): boolean;
+/**
+ * A box moving along a line, as one flat list for {@link setSweptBoxDistance}: center xyz, direction xyz, half extents xyz
+ * and length. Of no length, its direction is zero.
+ */
+export type SweptBox = number[];
+export declare function createSweptBox(): SweptBox;
+/**
+ * {@link rayDistanceToBox3} of a moving box against the box at bounds[base], expanded by the half extents of the moving one,
+ * into out[index]: Infinity when they do not meet. the numbers go through lists: v8 allocates a heap number for each
+ * fractional argument and result of a call it does not inline, here for every node a cast visits
+ */
+export declare function setSweptBoxDistance(out: number[], index: number, box: SweptBox, bounds: number[], base: number): void;

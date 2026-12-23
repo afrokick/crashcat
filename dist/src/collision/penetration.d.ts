@@ -31,3 +31,9 @@ export declare function penetrationDepthStepEPA(out: PenetrationDepth, supportAI
 /** {@link penetrationDepthStepEPA} with the tolerance of the collide settings, see stepSupportsGJK */
 export declare function stepSupportsEPA(out: PenetrationDepth, supportAIncludingRadius: Support, supportBIncludingRadius: Support, simplex: Simplex, settings: CollideShapeSettings): boolean;
 export declare function penetrationCastShape(out: GjkCastShapeResult, transformAtoB: Mat4, shapeASupport: Support, shapeBSupport: Support, displacement: Vec3, collisionTolerance: number, penetrationTolerance: number, convexRadiusA: number, convexRadiusB: number, maxLambda: number, returnDeepestPoint: boolean): void;
+/**
+ * {@link penetrationCastShape} with its numbers in a list: collision tolerance, convex radius of A, convex radius of B, max
+ * lambda and penetration tolerance. it is too large to be inlined, and v8 allocates a heap number for each fractional
+ * argument of such a call
+ */
+export declare function penetrationCastShapeWithLimits(out: GjkCastShapeResult, transformAtoB: Mat4, shapeASupport: Support, shapeBSupport: Support, displacement: Vec3, limits: number[], returnDeepestPoint: boolean): void;

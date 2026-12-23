@@ -45,6 +45,8 @@ export declare function createGjkCastShapeResult(): GjkCastShapeResult;
  *
  */
 export declare function gjkCastShape(out: GjkCastShapeResult, transformAtoB: Mat4, shapeASupport: Support, shapeBSupport: Support, displacement: Vec3, tolerance: number, convexRadiusA: number, convexRadiusB: number, maxLambda: number): void;
+/** {@link gjkCastShape} with its numbers in a list: tolerance, convex radius of A, convex radius of B and max lambda */
+export declare function gjkCastShapeWithLimits(out: GjkCastShapeResult, transformAtoB: Mat4, shapeASupport: Support, shapeBSupport: Support, displacement: Vec3, limits: number[]): void;
 export type GjkClosestPoints = {
     squaredDistance: number;
     penetrationAxis: Vec3;

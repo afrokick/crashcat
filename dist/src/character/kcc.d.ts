@@ -157,7 +157,7 @@ export type GroundInfo = {
     /** position of ground contact */
     position: Vec3;
 };
-/** per-contact behavior settings, can be modified in listener callbacks to customize contact behavior */
+/** per-contact behavior settings, can be modified in listener callbacks to customize contact behavior. valid during the callback, they are reused */
 export type CharacterContactSettings = {
     /** can body push character? */
     canPushCharacter: boolean;

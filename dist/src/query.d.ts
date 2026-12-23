@@ -1,6 +1,5 @@
 import { type Quat, type Vec3 } from 'math';
-import type { CastRayCollector, CastRaySettings, CollidePointCollector, CollidePointSettings } from './collision/narrowphase.js';
-import { type CastShapeCollector, type CastShapeSettings, type CollideShapeCollector, type CollideShapeSettings } from './collision/narrowphase.js';
+import type { CastRayCollector, CastRaySettings, CastShapeCollector, CastShapeSettings, CollidePointCollector, CollidePointSettings, CollideShapeCollector, CollideShapeSettings } from './collision/narrowphase.js';
 import type { Filter } from './filter.js';
 import type { Shape } from './shapes/shapes.js';
 import type { World } from './world.js';

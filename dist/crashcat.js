@@ -2637,6 +2637,56 @@ function rayHitsBox3(originX, originY, originZ, dirX, dirY, dirZ, length, minX, 
 	}
 	return true;
 }
+function createSweptBox() {
+	return [
+		.5,
+		.5,
+		.5,
+		.5,
+		.5,
+		.5,
+		.5,
+		.5,
+		.5,
+		.5
+	];
+}
+/**
+* {@link rayDistanceToBox3} of a moving box against the box at bounds[base], expanded by the half extents of the moving one,
+* into out[index]: Infinity when they do not meet. the numbers go through lists: v8 allocates a heap number for each
+* fractional argument and result of a call it does not inline, here for every node a cast visits
+*/
+function setSweptBoxDistance(out, index, box, bounds, base) {
+	const length = box[9];
+	let tMin = 0;
+	let tMax = length;
+	for (let axis = 0; axis < 3; axis++) {
+		const origin = box[axis];
+		const direction = box[3 + axis];
+		const halfExtent = box[6 + axis];
+		const min = bounds[base + axis] - halfExtent;
+		const max = bounds[base + 3 + axis] + halfExtent;
+		if (Math.abs(direction) < 1e-10) {
+			if (origin < min || origin > max) {
+				out[index] = Infinity;
+				return;
+			}
+		} else {
+			const invD = 1 / direction;
+			const t0 = (min - origin) * invD;
+			const t1 = (max - origin) * invD;
+			const tNear = t0 < t1 ? t0 : t1;
+			const tFar = t0 < t1 ? t1 : t0;
+			tMin = tNear > tMin ? tNear : tMin;
+			tMax = tFar < tMax ? tFar : tMax;
+			if (tMax < tMin) {
+				out[index] = Infinity;
+				return;
+			}
+		}
+	}
+	out[index] = length === 0 ? 0 : tMin / length;
+}
 //#endregion
 //#region src/collision/cast-ray-vs-shape.ts
 let CastRayStatus = /* @__PURE__ */ function(CastRayStatus) {
@@ -3007,7 +3057,15 @@ function createInvertedCollector$1() {
 			hit.faceB = tmpFace;
 			shiftFace(hit.faceA, deltaX, deltaY, deltaZ);
 			shiftFace(hit.faceB, deltaX, deltaY, deltaZ);
-			this.base.addHit(hit);
+			const base = this.base;
+			const bodyIdB = this.bodyIdB;
+			const displacementX = this.reversedDisplacement[0];
+			const displacementY = this.reversedDisplacement[1];
+			const displacementZ = this.reversedDisplacement[2];
+			base.addHit(hit);
+			this.base = base;
+			this.bodyIdB = bodyIdB;
+			set$7(this.reversedDisplacement, displacementX, displacementY, displacementZ);
 		},
 		addMiss() {
 			this.base.addMiss();
@@ -3121,6 +3179,41 @@ function warnWithoutCasts(message) {
 	if (warnings.includes(message)) return;
 	warnings.push(message);
 	console.warn(`crashcat: ${message}. This build has no shape casts (__CRASHCAT_SHAPE_CASTS__ is false).`);
+}
+//#endregion
+//#region src/shapes/id-in-list.ts
+/** the form of such a surface normal handler to put in a shape's definition and to call with a number */
+function surfaceNormalWithIdInList(idInList) {
+	const list = [.5];
+	const fn = (ioResult, shape, subShapeId) => {
+		list[0] = subShapeId;
+		idInList(ioResult, shape, list);
+	};
+	fn.idInList = idInList;
+	return fn;
+}
+/** the form of such a material handler to put in a shape's definition and to call with a number */
+function materialWithIdInList(idInList) {
+	const list = [.5];
+	const fn = (shape, subShapeId) => {
+		list[0] = subShapeId;
+		return idInList(shape, list);
+	};
+	fn.idInList = idInList;
+	return fn;
+}
+/** the material id by a shape's definition, of the sub shape a list of one number names */
+function lookUpMaterial(def, shape, subShapeId) {
+	const getMaterial = def.getMaterial;
+	if (getMaterial.idInList) return getMaterial.idInList(shape, subShapeId);
+	return def.getMaterial(shape, withoutBoxingEmpty(subShapeId[0]));
+}
+/**
+* the same sub shape id, but the empty one, which every body with a single shape has, as a constant: shape definitions are
+* called through a table, and an id read from a field or a list would be a heap allocation per call
+*/
+function withoutBoxingEmpty(subShapeId) {
+	return subShapeId === 4294967295 ? EMPTY_SUB_SHAPE_ID : subShapeId;
 }
 //#endregion
 //#region src/shapes/shapes.ts
@@ -3240,21 +3333,23 @@ const _surfaceNormalResult = {
 	scale: fromValues$2(1, 1, 1)
 };
 function getShapeSurfaceNormal(out, shape, position, subShapeId) {
+	_surfaceNormalSubShapeId[0] = subShapeId;
+	return computeSurfaceNormal(out, shape, position);
+}
+/** the sub shape id of the surface normal to compute, a list of one number */
+const _surfaceNormalSubShapeId = [.5];
+function computeSurfaceNormal(out, shape, position) {
 	copy$9(_surfaceNormalResult.position, position);
 	set$7(_surfaceNormalResult.scale, 1, 1, 1);
-	shapeDefs[shape.type].getSurfaceNormal(_surfaceNormalResult, shape, subShapeId);
+	const def = shapeDefs[shape.type];
+	const getSurfaceNormal = def.getSurfaceNormal;
+	if (getSurfaceNormal.idInList) getSurfaceNormal.idInList(_surfaceNormalResult, shape, _surfaceNormalSubShapeId);
+	else def.getSurfaceNormal(_surfaceNormalResult, shape, withoutBoxingEmpty(_surfaceNormalSubShapeId[0]));
 	return copy$9(out, _surfaceNormalResult.normal);
 }
 function computeMassProperties$12(out, shape) {
 	shapeDefs[shape.type].computeMassProperties(out, shape);
 	return out;
-}
-/**
-* the same sub shape id, but the empty one, which every body with a single shape has, as a constant: shape definitions are
-* called through a table, and an id read from a field or a list would be a heap allocation per call
-*/
-function withoutBoxingEmpty(subShapeId) {
-	return subShapeId === 4294967295 ? EMPTY_SUB_SHAPE_ID : subShapeId;
 }
 const _supportingFaceResult = /* @__PURE__ */ createSupportingFaceResult();
 /**
@@ -3340,8 +3435,11 @@ function rotateScale(scale, rotation) {
 }
 /** the material id of the leaf a sub shape id names, -1 for none */
 function getShapeMaterial(shape, subShapeId) {
-	return shapeDefs[shape.type].getMaterial(shape, withoutBoxingEmpty(subShapeId));
+	_materialSubShapeId[0] = subShapeId;
+	return lookUpMaterial(shapeDefs[shape.type], shape, _materialSubShapeId);
 }
+/** the sub shape id of the material to look up, a list of one number */
+const _materialSubShapeId = [.5];
 const placements = [
 	0,
 	0,
@@ -3366,7 +3464,10 @@ const placements = [
 	.5,
 	1,
 	1,
-	1
+	1,
+	.5,
+	.5,
+	.5
 ];
 /** the placed form of each handler that has one, by the form that is registered in the dispatch table */
 const placedCollideFns = /* @__PURE__ */ new Map();
@@ -4870,18 +4971,7 @@ function createCastState() {
 		stackNode: [],
 		stackDist: [.5],
 		ray: createPreparedRay(),
-		box: [
-			.5,
-			.5,
-			.5,
-			.5,
-			.5,
-			.5,
-			.5,
-			.5,
-			.5,
-			.5
-		]
+		box: createSweptBox()
 	};
 }
 const _castStates = [];
@@ -5635,42 +5725,6 @@ function traverseRay(world, dbvt, state, queryFilter, visitor) {
 	}
 }
 const _castAABB_expandedAABB = /* @__PURE__ */ create$38();
-/**
-* {@link rayDistanceToBox3} of a box cast against the node bounds at bounds[base], expanded by the half extents of the box,
-* into out[index]. the numbers go through lists: v8 allocates a heap number for each fractional argument and result of a
-* call it does not inline, here for every node a cast visits
-*/
-function castDistanceToNode(out, index, box, bounds, base) {
-	const length = box[9];
-	let tMin = 0;
-	let tMax = length;
-	for (let axis = 0; axis < 3; axis++) {
-		const origin = box[axis];
-		const direction = box[3 + axis];
-		const halfExtent = box[6 + axis];
-		const min = bounds[base + axis] - halfExtent;
-		const max = bounds[base + 3 + axis] + halfExtent;
-		if (Math.abs(direction) < 1e-10) {
-			if (origin < min || origin > max) {
-				out[index] = Infinity;
-				return;
-			}
-		} else {
-			const invD = 1 / direction;
-			const t0 = (min - origin) * invD;
-			const t1 = (max - origin) * invD;
-			const tNear = t0 < t1 ? t0 : t1;
-			const tFar = t0 < t1 ? t1 : t0;
-			tMin = tNear > tMin ? tNear : tMin;
-			tMax = tFar < tMax ? tFar : tMax;
-			if (tMax < tMin) {
-				out[index] = Infinity;
-				return;
-			}
-		}
-	}
-	out[index] = length === 0 ? 0 : tMin / length;
-}
 function castAABB$2(world, dbvt, castBounds, displacement, queryFilter, visitor) {
 	if (dbvt.root === -1) return;
 	if (_castDepth === _castStates.length) _castStates.push(createCastState());
@@ -5711,7 +5765,7 @@ function traverseBox(world, dbvt, state, queryFilter, visitor) {
 	let bestFraction = visitor.earlyOutFraction ?? Infinity;
 	let stackSize = 0;
 	stackNode[stackSize] = dbvt.root;
-	castDistanceToNode(stackDist, stackSize, box, bounds, dbvt.root * STRIDE_BOUNDS);
+	setSweptBoxDistance(stackDist, stackSize, box, bounds, dbvt.root * STRIDE_BOUNDS);
 	stackSize++;
 	while (stackSize > 0) {
 		stackSize--;
@@ -5720,8 +5774,8 @@ function traverseBox(world, dbvt, state, queryFilter, visitor) {
 		const left = topo[nodeIndex * STRIDE_TOPO + T_LEFT];
 		if (left !== -1) {
 			const right = topo[nodeIndex * STRIDE_TOPO + T_RIGHT];
-			castDistanceToNode(_cast_distances, 0, box, bounds, left * STRIDE_BOUNDS);
-			castDistanceToNode(_cast_distances, 1, box, bounds, right * STRIDE_BOUNDS);
+			setSweptBoxDistance(_cast_distances, 0, box, bounds, left * STRIDE_BOUNDS);
+			setSweptBoxDistance(_cast_distances, 1, box, bounds, right * STRIDE_BOUNDS);
 			const leftDist = _cast_distances[0];
 			const rightDist = _cast_distances[1];
 			if (leftDist < rightDist) {
@@ -7733,18 +7787,24 @@ const _getWorldSurfaceNormal_localPos = /* @__PURE__ */ create$47();
 const _getWorldSurfaceNormal_normal = /* @__PURE__ */ create$47();
 const _getWorldSurfaceNormal_invQuat = /* @__PURE__ */ create$44();
 /** the material id of the part of the body's shape a hit's or a contact's sub shape id names; -1 for none */
-function getMaterial$7(body, subShapeId) {
+function getMaterial$6(body, subShapeId) {
 	return getShapeMaterial(body.shape, subShapeId);
 }
 /**
 * Gets the surface normal at a world-space position on the body's shape.
 * The query is performed relative to the shape's local coordinate system (shape origin, not center of mass).
 */
-function getSurfaceNormal$12(out, body, worldPosition, subShapeId) {
+function getSurfaceNormal$11(out, body, worldPosition, subShapeId) {
+	_getWorldSurfaceNormal_subShapeId[0] = subShapeId;
+	return computeWorldSurfaceNormal(out, body, worldPosition);
+}
+/** the sub shape id of the surface normal to compute, a list of one number */
+const _getWorldSurfaceNormal_subShapeId = [.5];
+function computeWorldSurfaceNormal(out, body, worldPosition) {
 	subtract$1(_getWorldSurfaceNormal_localPos, worldPosition, body.position);
 	conjugate(_getWorldSurfaceNormal_invQuat, body.quaternion);
 	transformQuat(_getWorldSurfaceNormal_localPos, _getWorldSurfaceNormal_localPos, _getWorldSurfaceNormal_invQuat);
-	getShapeSurfaceNormal(_getWorldSurfaceNormal_normal, body.shape, _getWorldSurfaceNormal_localPos, subShapeId);
+	getShapeSurfaceNormal(_getWorldSurfaceNormal_normal, body.shape, _getWorldSurfaceNormal_localPos, _getWorldSurfaceNormal_subShapeId[0]);
 	transformQuat(out, _getWorldSurfaceNormal_normal, body.quaternion);
 	return out;
 }
@@ -9764,6 +9824,24 @@ function createGjkCastShapeResult() {
 *
 */
 function gjkCastShape(out, transformAtoB, shapeASupport, shapeBSupport, displacement, tolerance, convexRadiusA, convexRadiusB, maxLambda) {
+	_gjkCastShape_limits[0] = tolerance;
+	_gjkCastShape_limits[1] = convexRadiusA;
+	_gjkCastShape_limits[2] = convexRadiusB;
+	_gjkCastShape_limits[3] = maxLambda;
+	gjkCastShapeWithLimits(out, transformAtoB, shapeASupport, shapeBSupport, displacement, _gjkCastShape_limits);
+}
+const _gjkCastShape_limits = [
+	.5,
+	.5,
+	.5,
+	.5
+];
+/** {@link gjkCastShape} with its numbers in a list: tolerance, convex radius of A, convex radius of B and max lambda */
+function gjkCastShapeWithLimits(out, transformAtoB, shapeASupport, shapeBSupport, displacement, limits) {
+	const tolerance = limits[0];
+	const convexRadiusA = limits[1];
+	const convexRadiusB = limits[2];
+	const maxLambda = limits[3];
 	let squaredTolerance = tolerance * tolerance;
 	const sumConvexRadius = convexRadiusA + convexRadiusB;
 	shapeASupport.hasTransform = true;
@@ -11378,7 +11456,31 @@ function stepEPA(out, supportAIncludingRadius, supportBIncludingRadius, simplex)
 }
 const _castShape_penetrationDepth = /* @__PURE__ */ createPenetrationDepth();
 function penetrationCastShape(out, transformAtoB, shapeASupport, shapeBSupport, displacement, collisionTolerance, penetrationTolerance, convexRadiusA, convexRadiusB, maxLambda, returnDeepestPoint) {
-	gjkCastShape(out, transformAtoB, shapeASupport, shapeBSupport, displacement, collisionTolerance, convexRadiusA, convexRadiusB, maxLambda);
+	_castShape_limits[0] = collisionTolerance;
+	_castShape_limits[1] = convexRadiusA;
+	_castShape_limits[2] = convexRadiusB;
+	_castShape_limits[3] = maxLambda;
+	_castShape_limits[4] = penetrationTolerance;
+	penetrationCastShapeWithLimits(out, transformAtoB, shapeASupport, shapeBSupport, displacement, _castShape_limits, returnDeepestPoint);
+}
+const _castShape_limits = [
+	.5,
+	.5,
+	.5,
+	.5,
+	.5
+];
+/**
+* {@link penetrationCastShape} with its numbers in a list: collision tolerance, convex radius of A, convex radius of B, max
+* lambda and penetration tolerance. it is too large to be inlined, and v8 allocates a heap number for each fractional
+* argument of such a call
+*/
+function penetrationCastShapeWithLimits(out, transformAtoB, shapeASupport, shapeBSupport, displacement, limits, returnDeepestPoint) {
+	const collisionTolerance = limits[0];
+	const convexRadiusA = limits[1];
+	const convexRadiusB = limits[2];
+	const penetrationTolerance = limits[4];
+	gjkCastShapeWithLimits(out, transformAtoB, shapeASupport, shapeBSupport, displacement, limits);
 	if (!out.hit) return;
 	const squaredTolerance = collisionTolerance * collisionTolerance;
 	const contactNormalInvalid = out.separatingAxis[0] * out.separatingAxis[0] + out.separatingAxis[1] * out.separatingAxis[1] + out.separatingAxis[2] * out.separatingAxis[2] < squaredTolerance;
@@ -14816,6 +14918,68 @@ const setCastShapeFn = SHAPE_CASTS ? setCastShapeFn$1 : () => warnWithoutCasts("
 /** Casts shape A along its displacement against shape B. */
 const castShapeVsShape = SHAPE_CASTS ? castShapeVsShape$1 : () => warnWithoutCasts("castShapeVsShape finds nothing");
 //#endregion
+//#region src/collision/placed-cast.ts
+/** the placed form of each handler that has one, by the form that is registered in the dispatch table */
+const placedCastFns = /* @__PURE__ */ new Map();
+/** the form of a placed handler to register in the dispatch table and to call with numbers */
+function placedCastFn(placed) {
+	const fn = (collector, settings, shapeA, subShapeIdA, subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, dispAX, dispAY, dispAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) => {
+		placements[0] = subShapeIdA;
+		placements[1] = subShapeIdBitsA;
+		placements[2] = posAX;
+		placements[3] = posAY;
+		placements[4] = posAZ;
+		placements[5] = quatAX;
+		placements[6] = quatAY;
+		placements[7] = quatAZ;
+		placements[8] = quatAW;
+		placements[9] = scaleAX;
+		placements[10] = scaleAY;
+		placements[11] = scaleAZ;
+		placements[12] = subShapeIdB;
+		placements[13] = subShapeIdBitsB;
+		placements[14] = posBX;
+		placements[15] = posBY;
+		placements[16] = posBZ;
+		placements[17] = quatBX;
+		placements[18] = quatBY;
+		placements[19] = quatBZ;
+		placements[20] = quatBW;
+		placements[21] = scaleBX;
+		placements[22] = scaleBY;
+		placements[23] = scaleBZ;
+		placements[24] = dispAX;
+		placements[25] = dispAY;
+		placements[26] = dispAZ;
+		placed(collector, settings, shapeA, shapeB, placements);
+	};
+	placedCastFns.set(fn, placed);
+	return fn;
+}
+/**
+* cast shape a against shape b, standing at the placements, with the handler registered for the pair, or do nothing if there
+* is none
+*/
+function castPlaced(collector, settings, shapeA, shapeB, displacement, p) {
+	const fn = collisionDispatch.castFns.get(shapeA.type)?.get(shapeB.type);
+	if (!fn) return;
+	const placed = placedCastFns.get(fn);
+	if (placed) {
+		p[24] = displacement[0];
+		p[25] = displacement[1];
+		p[26] = displacement[2];
+		placed(collector, settings, shapeA, shapeB, p);
+		return;
+	}
+	fn(collector, settings, shapeA, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], displacement[0], displacement[1], displacement[2], shapeB, p[12], p[13], p[14], p[15], p[16], p[17], p[18], p[19], p[20], p[21], p[22], p[23]);
+}
+/** read the displacement of shape a into a vector */
+function readDisplacement(displacement, p) {
+	displacement[0] = p[24];
+	displacement[1] = p[25];
+	displacement[2] = p[26];
+}
+//#endregion
 //#region src/query.ts
 const CastRayBodyVisitor = {
 	shouldExit: false,
@@ -14872,10 +15036,10 @@ function castRay$2(world, collector, settings, origin, direction, length, filter
 		visitor.reset();
 	}
 }
-const _castShape_aabb = /* @__PURE__ */ create$38();
 const _castShape_mat4 = /* @__PURE__ */ create$41();
 const CastShapeBodyVisitor = {
 	shouldExit: false,
+	bounds: create$38(),
 	earlyOutFraction: 0,
 	collector: null,
 	settings: null,
@@ -14888,7 +15052,7 @@ const CastShapeBodyVisitor = {
 		if (this.shouldExit) return;
 		const { collector, settings, shape, position, quaternion, scale, displacement } = this;
 		collector.bodyIdB = body.id;
-		castShapeVsShape$1(collector, settings, shape, EMPTY_SUB_SHAPE_ID, 0, position[0], position[1], position[2], quaternion[0], quaternion[1], quaternion[2], quaternion[3], scale[0], scale[1], scale[2], displacement[0], displacement[1], displacement[2], body.shape, EMPTY_SUB_SHAPE_ID, 0, body.position[0], body.position[1], body.position[2], body.quaternion[0], body.quaternion[1], body.quaternion[2], body.quaternion[3], 1, 1, 1);
+		castPlaced(collector, settings, shape, body.shape, displacement, placeShapeAndBody(position, quaternion, scale, body));
 		this.shouldExit = collector.shouldEarlyOut();
 		this.earlyOutFraction = Math.max(FLT_MIN, collector.earlyOutFraction);
 	},
@@ -14925,12 +15089,10 @@ function castShape(world, collector, settings, shape, position, quaternion, scal
 		warnWithoutCasts("castShape finds nothing. The character controller needs it for stairs, for sticking to the floor and at speed");
 		return;
 	}
-	const aabb = copy$4(_castShape_aabb, shape.aabb);
-	transformMat4(aabb, aabb, fromRotationTranslationScale(_castShape_mat4, quaternion, position, scale));
-	expandByMargin(aabb, aabb, settings.extraConvexRadius);
 	if (_castShape_depth === _castShape_visitors.length) _castShape_visitors.push({
 		...CastShapeBodyVisitor,
 		shouldExit: false,
+		bounds: create$38(),
 		position: create$47(),
 		quaternion: create$44(),
 		scale: create$47(),
@@ -14938,6 +15100,9 @@ function castShape(world, collector, settings, shape, position, quaternion, scal
 	});
 	const visitor = _castShape_visitors[_castShape_depth];
 	visitor.set(collector, settings, shape, position, quaternion, scale, displacement);
+	const aabb = copy$4(visitor.bounds, shape.aabb);
+	transformMat4(aabb, aabb, fromRotationTranslationScale(_castShape_mat4, quaternion, position, scale));
+	expandByMargin(aabb, aabb, settings.extraConvexRadius);
 	_castShape_depth++;
 	try {
 		castAABB$1(world, aabb, displacement, filter, visitor);
@@ -18832,6 +18997,14 @@ function collideConvexInA(collector, settings, shapeA, shapeB, transformBInA, tr
 }
 const castConvex_supportA = /* @__PURE__ */ createSupport();
 const castConvex_supportB = /* @__PURE__ */ createSupport();
+/** see penetrationCastShapeWithLimits */
+const _castConvex_limits = [
+	.5,
+	.5,
+	.5,
+	.5,
+	.5
+];
 const _castConvex_gjkResult = /* @__PURE__ */ createGjkCastShapeResult();
 const _castConvex_inverseQuaternionB = /* @__PURE__ */ create$44();
 const _castConvex_posA = /* @__PURE__ */ create$47();
@@ -18848,14 +19021,12 @@ const _castConvex_AtoWorldAtContact = /* @__PURE__ */ create$41();
 const _castConvex_BtoWorld = /* @__PURE__ */ create$41();
 const _castConvex_invBtoWorld = /* @__PURE__ */ create$41();
 const _castConvex_castShapeHit = /* @__PURE__ */ createCastShapeHit();
-function castConvexVsConvex(collector, settings, shapeA, subShapeIdA, _subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, dispAX, dispAY, dispAZ, shapeB, subShapeIdB, _subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
-	set$7(_castConvex_posA, posAX, posAY, posAZ);
-	set$4(_castConvex_quatA, quatAX, quatAY, quatAZ, quatAW);
-	set$7(_castConvex_scaleA, scaleAX, scaleAY, scaleAZ);
-	set$7(_castConvex_displacementA, dispAX, dispAY, dispAZ);
-	set$7(_castConvex_posB, posBX, posBY, posBZ);
-	set$4(_castConvex_quatB, quatBX, quatBY, quatBZ, quatBW);
-	set$7(_castConvex_scaleB, scaleBX, scaleBY, scaleBZ);
+function castConvexVsConvexPlaced(collector, settings, shapeA, shapeB, p) {
+	const subShapeIdA = p[0];
+	const subShapeIdB = p[12];
+	readPlacement(_castConvex_posA, _castConvex_quatA, _castConvex_scaleA, p, 0);
+	readPlacement(_castConvex_posB, _castConvex_quatB, _castConvex_scaleB, p, 12);
+	readDisplacement(_castConvex_displacementA, p);
 	conjugate(_castConvex_inverseQuaternionB, _castConvex_quatB);
 	const transformA = fromRotationTranslation(_castConvex_AtoB, _castConvex_quatA, _castConvex_posA);
 	const targetTransform = fromRotationTranslation(_castConvex_BtoWorld, _castConvex_quatB, _castConvex_posB);
@@ -18864,6 +19035,7 @@ function castConvexVsConvex(collector, settings, shapeA, subShapeIdA, _subShapeI
 	transformQuat(_castConvex_displacementInB, _castConvex_displacementA, _castConvex_inverseQuaternionB);
 	castConvexVsConvexLocal(collector, settings, shapeA, subShapeIdA, shapeB, subShapeIdB, _castConvex_AtoB, _castConvex_scaleA, _castConvex_displacementInB, _castConvex_scaleB, targetTransform);
 }
+const castConvexVsConvex = /* @__PURE__ */ placedCastFn(castConvexVsConvexPlaced);
 function castConvexVsConvexLocal(collector, settings, shapeA, subShapeIdA, shapeB, subShapeIdB, castTransform, scaleA, displacementInB, scaleB, targetTransform) {
 	const supportMode = settings.useShrunkenShapeAndConvexRadius ? 1 : 2;
 	const supportA = castConvex_supportA;
@@ -18871,7 +19043,13 @@ function castConvexVsConvexLocal(collector, settings, shapeA, subShapeIdA, shape
 	setShapeSupport(supportA, shapeA, supportMode, scaleA);
 	setShapeSupport(supportB, shapeB, supportMode, scaleB);
 	_castConvex_gjkResult.lambda = collector.earlyOutFraction;
-	penetrationCastShape(_castConvex_gjkResult, castTransform, supportA, supportB, displacementInB, settings.collisionTolerance, settings.penetrationTolerance, supportA.convexRadius + settings.extraConvexRadius, supportB.convexRadius, collector.earlyOutFraction, settings.returnDeepestPoint);
+	const limits = _castConvex_limits;
+	limits[0] = settings.collisionTolerance;
+	limits[1] = supportA.convexRadius + settings.extraConvexRadius;
+	limits[2] = supportB.convexRadius;
+	limits[3] = collector.earlyOutFraction;
+	limits[4] = settings.penetrationTolerance;
+	penetrationCastShapeWithLimits(_castConvex_gjkResult, castTransform, supportA, supportB, displacementInB, limits, settings.returnDeepestPoint);
 	if (!_castConvex_gjkResult.hit) {
 		collector.addMiss();
 		return;
@@ -18966,7 +19144,7 @@ const def$11 = /* @__PURE__ */ defineShape({
 	type: 1,
 	convex: { setSupport: setBoxSupport },
 	computeMassProperties: computeMassProperties$11,
-	getSurfaceNormal: getSurfaceNormal$11,
+	getSurfaceNormal: getSurfaceNormal$10,
 	getSupportingFace: getSupportingFace$11,
 	getMaterial: getConvexMaterial,
 	getInnerRadius: getInnerRadius$10,
@@ -19163,7 +19341,7 @@ const collideSphereVsBox = /* @__PURE__ */ placedCollideFn(collideSphereVsBoxPla
 function computeMassProperties$11(out, shape) {
 	setMassAndInertiaOfSolidBox(out, scale$4(_computeBoxMassProperties_fullExtents, shape.halfExtents, 2), shape.density);
 }
-function getSurfaceNormal$11(ioResult, shape, subShapeId) {
+function getSurfaceNormal$10(ioResult, shape, subShapeId) {
 	const diffX = Math.abs(Math.abs(ioResult.position[0]) - shape.halfExtents[0]);
 	const diffY = Math.abs(Math.abs(ioResult.position[1]) - shape.halfExtents[1]);
 	const diffZ = Math.abs(Math.abs(ioResult.position[2]) - shape.halfExtents[2]);
@@ -19443,7 +19621,7 @@ const def$10 = /* @__PURE__ */ defineShape({
 	type: 2,
 	convex: { setSupport: setCapsuleSupport },
 	computeMassProperties: computeMassProperties$10,
-	getSurfaceNormal: getSurfaceNormal$10,
+	getSurfaceNormal: getSurfaceNormal$9,
 	getSupportingFace: getSupportingFace$10,
 	getMaterial: getConvexMaterial,
 	getInnerRadius: getInnerRadius$9,
@@ -19489,7 +19667,7 @@ function computeMassProperties$10(out, shape) {
 	out.inertia[14] = 0;
 	out.inertia[15] = 1;
 }
-function getSurfaceNormal$10(ioResult, shape, subShapeId) {
+function getSurfaceNormal$9(ioResult, shape, subShapeId) {
 	const clampedY = Math.max(-shape.halfHeightOfCylinder, Math.min(shape.halfHeightOfCylinder, ioResult.position[1]));
 	const toPointX = ioResult.position[0];
 	const toPointY = ioResult.position[1] - clampedY;
@@ -19716,9 +19894,9 @@ const _getSubShapeTransformedShape_childPosition$1 = /* @__PURE__ */ create$47()
 const def$9 = /* @__PURE__ */ defineShape({
 	type: 5,
 	computeMassProperties: computeMassProperties$9,
-	getSurfaceNormal: getSurfaceNormal$9,
+	getSurfaceNormal: getSurfaceNormal$8,
 	getSupportingFace: getSupportingFace$9,
-	getMaterial: getMaterial$6,
+	getMaterial: getMaterial$5,
 	getInnerRadius: getInnerRadius$8,
 	getLeafShape: getLeafShape$4,
 	getSubShapeTransformedShape: getSubShapeTransformedShape$4,
@@ -19759,13 +19937,13 @@ function computeMassProperties$9(out, shape) {
 	}
 	out.inertia[15] = 1;
 }
-function getMaterial$6(shape, subShapeId) {
+function getMaterial$5(shape, subShapeId) {
 	popIndex(_subShapeIdPopResult$2, subShapeId, shape.children.length);
 	const childIndex = _subShapeIdPopResult$2.value;
 	const child = shape.children[childIndex].shape;
 	return shapeDefs[child.type].getMaterial(child, _subShapeIdPopResult$2.remainder);
 }
-function getSurfaceNormal$9(ioResult, shape, subShapeId) {
+function getSurfaceNormal$8(ioResult, shape, subShapeId) {
 	popIndex(_subShapeIdPopResult$2, subShapeId, shape.children.length);
 	const childIndex = _subShapeIdPopResult$2.value;
 	const remainder = _subShapeIdPopResult$2.remainder;
@@ -21707,7 +21885,7 @@ const def$8 = /* @__PURE__ */ defineShape({
 	type: 3,
 	convex: { setSupport: setHullSupport },
 	computeMassProperties: computeMassProperties$8,
-	getSurfaceNormal: getSurfaceNormal$8,
+	getSurfaceNormal: getSurfaceNormal$7,
 	getSupportingFace: getSupportingFace$8,
 	getMaterial: getConvexMaterial,
 	getInnerRadius: getInnerRadius$7,
@@ -21726,7 +21904,7 @@ function computeMassProperties$8(out, shape) {
 	out.mass = shape.volume * shape.density;
 	multiplyScalar(out.inertia, shape.inertia, shape.density);
 }
-function getSurfaceNormal$8(ioResult, shape, subShapeId) {
+function getSurfaceNormal$7(ioResult, shape, subShapeId) {
 	const firstPlane = shape.planes[0];
 	copy$9(ioResult.normal, firstPlane.normal);
 	let bestDist = Math.abs(firstPlane.constant + dot$2(firstPlane.normal, ioResult.position));
@@ -21901,7 +22079,7 @@ const def$7 = /* @__PURE__ */ defineShape({
 	type: 9,
 	convex: { setSupport: setCylinderSupport },
 	computeMassProperties: computeMassProperties$7,
-	getSurfaceNormal: getSurfaceNormal$7,
+	getSurfaceNormal: getSurfaceNormal$6,
 	getSupportingFace: getSupportingFace$7,
 	getMaterial: getConvexMaterial,
 	getInnerRadius: getInnerRadius$6,
@@ -21941,7 +22119,7 @@ function computeMassProperties$7(out, shape) {
 	out.inertia[14] = 0;
 	out.inertia[15] = 1;
 }
-function getSurfaceNormal$7(ioResult, shape) {
+function getSurfaceNormal$6(ioResult, shape) {
 	const x = ioResult.position[0];
 	const y = ioResult.position[1];
 	const z = ioResult.position[2];
@@ -22044,9 +22222,9 @@ const _childMassProperties$2 = /* @__PURE__ */ create$32();
 const def$6 = /* @__PURE__ */ defineShape({
 	type: 10,
 	computeMassProperties: computeMassProperties$6,
-	getSurfaceNormal: getSurfaceNormal$6,
+	getSurfaceNormal: getSurfaceNormal$5,
 	getSupportingFace: getSupportingFace$6,
-	getMaterial: getMaterial$5,
+	getMaterial: getMaterial$4,
 	getInnerRadius: getInnerRadius$5,
 	getLeafShape: getLeafShape$3,
 	getSubShapeTransformedShape: getSubShapeTransformedShape$3,
@@ -22065,10 +22243,10 @@ function computeMassProperties$6(out, shape) {
 	shapeDefs[shape.shape.type].computeMassProperties(_childMassProperties$2, shape.shape);
 	translate(out, _childMassProperties$2, shape.offset);
 }
-function getMaterial$5(shape, subShapeId) {
+function getMaterial$4(shape, subShapeId) {
 	return shapeDefs[shape.shape.type].getMaterial(shape.shape, subShapeId);
 }
-function getSurfaceNormal$6(ioResult, shape, subShapeId) {
+function getSurfaceNormal$5(ioResult, shape, subShapeId) {
 	shapeDefs[shape.shape.type].getSurfaceNormal(ioResult, shape.shape, subShapeId);
 }
 function getSupportingFace$6(ioResult, direction, shape, subShapeId) {
@@ -22142,9 +22320,9 @@ function update$5(shape) {
 const def$5 = /* @__PURE__ */ defineShape({
 	type: 11,
 	computeMassProperties: computeMassProperties$5,
-	getSurfaceNormal: getSurfaceNormal$5,
+	getSurfaceNormal: getSurfaceNormal$4,
 	getSupportingFace: getSupportingFace$5,
-	getMaterial: getMaterial$4,
+	getMaterial: getMaterial$3,
 	getInnerRadius: getInnerRadius$4,
 	castRay: /* @__PURE__ */ placedCastRayFn(castRayVsPlanePlaced),
 	collidePoint: /* @__PURE__ */ placedCollidePointFn(collidePointVsPlanePlaced),
@@ -22154,10 +22332,10 @@ function computeMassProperties$5(out, _shape) {
 	out.mass = 0;
 	zero(out.inertia);
 }
-function getMaterial$4(shape, subShapeId) {
+function getMaterial$3(shape, subShapeId) {
 	return shape.materialId;
 }
-function getSurfaceNormal$5(ioResult, shape, _subShapeId) {
+function getSurfaceNormal$4(ioResult, shape, _subShapeId) {
 	copy$9(ioResult.normal, shape.plane.normal);
 }
 const _getSupportingFace_vertices = [
@@ -22612,9 +22790,9 @@ const _childMassProperties$1 = /* @__PURE__ */ create$32();
 const def$4 = /* @__PURE__ */ defineShape({
 	type: 7,
 	computeMassProperties: computeMassProperties$4,
-	getSurfaceNormal: getSurfaceNormal$4,
+	getSurfaceNormal: getSurfaceNormal$3,
 	getSupportingFace: getSupportingFace$4,
-	getMaterial: getMaterial$3,
+	getMaterial: getMaterial$2,
 	getInnerRadius: getInnerRadius$3,
 	getLeafShape: getLeafShape$2,
 	getSubShapeTransformedShape: getSubShapeTransformedShape$2,
@@ -22633,10 +22811,10 @@ function computeMassProperties$4(out, shape) {
 	shapeDefs[shape.shape.type].computeMassProperties(_childMassProperties$1, shape.shape);
 	scale(out, _childMassProperties$1, shape.scale);
 }
-function getMaterial$3(shape, subShapeId) {
+function getMaterial$2(shape, subShapeId) {
 	return shapeDefs[shape.shape.type].getMaterial(shape.shape, subShapeId);
 }
-function getSurfaceNormal$4(ioResult, shape, subShapeId) {
+function getSurfaceNormal$3(ioResult, shape, subShapeId) {
 	multiply$2(ioResult.scale, ioResult.scale, shape.scale);
 	divide(ioResult.position, ioResult.position, shape.scale);
 	shapeDefs[shape.shape.type].getSurfaceNormal(ioResult, shape.shape, subShapeId);
@@ -22751,7 +22929,7 @@ const def$3 = /* @__PURE__ */ defineShape({
 	type: 0,
 	convex: { setSupport: setSphereSupport },
 	computeMassProperties: computeMassProperties$3,
-	getSurfaceNormal: getSurfaceNormal$3,
+	getSurfaceNormal: getSurfaceNormal$2,
 	getSupportingFace: getSupportingFace$3,
 	getMaterial: getConvexMaterial,
 	getInnerRadius: getInnerRadius$2,
@@ -22788,7 +22966,7 @@ function computeMassProperties$3(out, shape) {
 	out.inertia[14] = 0;
 	out.inertia[15] = 1;
 }
-function getSurfaceNormal$3(ioResult, _shape, _subShapeId) {
+function getSurfaceNormal$2(ioResult, _shape, _subShapeId) {
 	const len = length(ioResult.position);
 	if (len !== 0) {
 		ioResult.normal[0] = ioResult.position[0] / len;
@@ -23340,9 +23518,9 @@ function update$2(shape) {
 const def$2 = /* @__PURE__ */ defineShape({
 	type: 12,
 	computeMassProperties: computeMassProperties$2,
-	getSurfaceNormal: getSurfaceNormal$2,
+	getSurfaceNormal: getSurfaceNormal$1,
 	getSupportingFace: getSupportingFace$2,
-	getMaterial: getMaterial$2,
+	getMaterial: getMaterial$1,
 	getInnerRadius: getInnerRadius$1,
 	getLeafShape: getLeafShape$1,
 	getSubShapeTransformedShape: getSubShapeTransformedShape$1,
@@ -23391,13 +23569,13 @@ function computeMassProperties$2(out, shape) {
 	out.inertia[15] = 1;
 }
 const _getSurfaceNormal_invRotation = /* @__PURE__ */ create$44();
-function getMaterial$2(shape, subShapeId) {
+function getMaterial$1(shape, subShapeId) {
 	popIndex(_subShapeIdPopResult$1, subShapeId, shape.children.length);
 	const childIndex = _subShapeIdPopResult$1.value;
 	const child = shape.children[childIndex].shape;
 	return shapeDefs[child.type].getMaterial(child, _subShapeIdPopResult$1.remainder);
 }
-function getSurfaceNormal$2(ioResult, shape, subShapeId) {
+function getSurfaceNormal$1(ioResult, shape, subShapeId) {
 	popIndex(_subShapeIdPopResult$1, subShapeId, shape.children.length);
 	const childIndex = _subShapeIdPopResult$1.value;
 	const remainder = _subShapeIdPopResult$1.remainder;
@@ -24204,9 +24382,9 @@ const _innerScale = /* @__PURE__ */ create$47();
 const def$1 = /* @__PURE__ */ defineShape({
 	type: 6,
 	computeMassProperties: computeMassProperties$1,
-	getSurfaceNormal: getSurfaceNormal$1,
+	getSurfaceNormal,
 	getSupportingFace: getSupportingFace$1,
-	getMaterial: getMaterial$1,
+	getMaterial,
 	getInnerRadius,
 	getLeafShape,
 	getSubShapeTransformedShape,
@@ -24226,10 +24404,10 @@ function computeMassProperties$1(out, shape) {
 	fromQuat(_rotationMat, shape.quaternion);
 	rotate(out, _childMassProperties, _rotationMat);
 }
-function getMaterial$1(shape, subShapeId) {
+function getMaterial(shape, subShapeId) {
 	return shapeDefs[shape.shape.type].getMaterial(shape.shape, subShapeId);
 }
-function getSurfaceNormal$1(ioResult, shape, subShapeId) {
+function getSurfaceNormal(ioResult, shape, subShapeId) {
 	subtract$1(ioResult.position, ioResult.position, shape.position);
 	const invRotation = conjugate(_surfaceNormal_invRotation, shape.quaternion);
 	transformQuat(ioResult.position, ioResult.position, invRotation);
@@ -25660,14 +25838,16 @@ const _getSurfaceNormal_normal = /* @__PURE__ */ create$47();
 const _getSupportingFace_a = /* @__PURE__ */ create$47();
 const _getSupportingFace_b = /* @__PURE__ */ create$47();
 const _getSupportingFace_c = /* @__PURE__ */ create$47();
-const def = /* @__PURE__ */ defineShape({
+const castRayVsTriangleMesh = /* @__PURE__ */ placedCastRayFn(castRayVsTriangleMeshPlaced);
+const collidePointVsTriangleMesh = /* @__PURE__ */ placedCollidePointFn(collidePointVsTriangleMeshPlaced);
+const def = /* @__PURE__ */ (() => /* @__PURE__ */ defineShape({
 	type: 4,
 	computeMassProperties,
-	getSurfaceNormal,
+	getSurfaceNormal: surfaceNormalWithIdInList(getSurfaceNormalWithIdInList),
 	getSupportingFace,
-	getMaterial,
-	castRay: /* @__PURE__ */ placedCastRayFn(castRayVsTriangleMeshPlaced),
-	collidePoint: /* @__PURE__ */ placedCollidePointFn(collidePointVsTriangleMeshPlaced),
+	getMaterial: materialWithIdInList(getMaterialWithIdInList),
+	castRay: castRayVsTriangleMesh,
+	collidePoint: collidePointVsTriangleMesh,
 	register: () => {
 		for (const shapeDef of Object.values(shapeDefs)) if (shapeDef.convex !== void 0) {
 			setCollideShapeFn(shapeDef.type, 4, collideConvexVsTriangleMesh);
@@ -25682,18 +25862,18 @@ const def = /* @__PURE__ */ defineShape({
 			setCastShapeFn$1(4, 0, castTriangleMeshVsSphere);
 		}
 	}
-});
+}))();
 function computeMassProperties(out, _shape) {
 	out.mass = 0;
 	identity(out.inertia);
 }
-function getMaterial(shape, subShapeId) {
-	popIndex(_subShapeIdPopResult, subShapeId, shape.data.triangleCount);
+function getMaterialWithIdInList(shape, subShapeId) {
+	popIndex(_subShapeIdPopResult, subShapeId[0], shape.data.triangleCount);
 	const triangleIndex = _subShapeIdPopResult.value;
 	return getMaterialId(shape.data, triangleIndex);
 }
-function getSurfaceNormal(ioResult, shape, subShapeId) {
-	popIndex(_subShapeIdPopResult, subShapeId, shape.data.triangleCount);
+function getSurfaceNormalWithIdInList(ioResult, shape, subShapeId) {
+	popIndex(_subShapeIdPopResult, subShapeId[0], shape.data.triangleCount);
 	const triangleIndex = _subShapeIdPopResult.value;
 	if (triangleIndex >= 0 && triangleIndex < shape.data.triangleCount) {
 		getTriangleNormal(_getSurfaceNormal_normal, shape.data, triangleIndex);
@@ -25973,8 +26153,44 @@ function transformPointAffine(out, m, p) {
 	out[2] = m[2] * x + m[6] * y + m[10] * z + m[14];
 	return out;
 }
-const _castConvexVsTriangleMesh_castShapeHit = /* @__PURE__ */ createCastShapeHit();
-const _castConvexVsTriangleMesh_displacementInB = /* @__PURE__ */ create$47();
+function createMeshCastState() {
+	return {
+		stackNodes: [],
+		stackDist: [.5],
+		box: createSweptBox(),
+		displacementInB: create$47(),
+		scaleB: create$47(),
+		hit: createCastShapeHit(),
+		limits: [
+			.5,
+			.5,
+			.5,
+			.5,
+			.5
+		],
+		supportA: createSupport(),
+		scaleA: create$47(),
+		AtoB: create$41(),
+		BtoWorld: create$41(),
+		activeEdgeMovementDirection: create$47(),
+		start: create$47(),
+		posB: create$47()
+	};
+}
+const _meshCastStates = [];
+let _meshCastDepth = 0;
+function getMeshCastState() {
+	if (_meshCastDepth === _meshCastStates.length) _meshCastStates.push(createMeshCastState());
+	return _meshCastStates[_meshCastDepth];
+}
+function addMeshCastHit(collector, hit) {
+	_meshCastDepth++;
+	try {
+		collector.addHit(hit);
+	} finally {
+		_meshCastDepth--;
+	}
+}
 const _castConvexVsTriangleMesh_walkDisplacement = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_triangleSupport = /* @__PURE__ */ createSupport();
 const _castConvexVsTriangleMesh_sweptAABB = /* @__PURE__ */ create$38();
@@ -25983,7 +26199,6 @@ const _castConvexVsTriangleMesh_worldPointA = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_worldPointB = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_inverseQuaternionB = /* @__PURE__ */ create$44();
 const _castConvexVsTriangleMesh_faceNormal = /* @__PURE__ */ create$47();
-const _castConvexVsTriangleMesh_activeEdgeMovementDirection = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_triangleNormalForFix = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_triangleA = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_triangleB = /* @__PURE__ */ create$47();
@@ -25997,98 +26212,99 @@ const _castConvexVsTriangleMesh_triangleNormal = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_penetrationDifference = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_posA = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_quatA = /* @__PURE__ */ create$44();
-const _castConvexVsTriangleMesh_scaleA = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_displacementA = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_posB = /* @__PURE__ */ create$47();
 const _castConvexVsTriangleMesh_quatB = /* @__PURE__ */ create$44();
-const _castConvexVsTriangleMesh_scaleB = /* @__PURE__ */ create$47();
-const _castConvexVsTriangleMesh_BtoWorld = /* @__PURE__ */ create$41();
-const _castConvexVsTriangleMesh_AtoB = /* @__PURE__ */ create$41();
 const _castConvexVsTriangleMesh_AtoWorld = /* @__PURE__ */ create$41();
 const _castConvexVsTriangleMesh_invBtoWorld = /* @__PURE__ */ create$41();
 const _castConvexVsTriangleMesh_AtoWorldAtContact = /* @__PURE__ */ create$41();
-const _castConvexVsTriangleMesh_stackNodes = [];
-const _castConvexVsTriangleMesh_stackDist = [];
-const _castConvexVsTriangleMesh_halfExtents = /* @__PURE__ */ create$47();
-const _castConvexVsTriangleMesh_expandedBounds = /* @__PURE__ */ create$38();
-const _castConvexVsTriangleMesh_triExpandedBounds = /* @__PURE__ */ create$38();
+/** results of the box tests of a cast through a mesh, read right after: a node's two children, or a triangle's aabb */
+const _castVsTriangleMesh_distances = [.5, .5];
 const _castConvexVsTriangleMesh_subShapeIdBuilder = /* @__PURE__ */ builder();
-const _castConvexVsTriangleMesh_supportA = /* @__PURE__ */ createSupport();
-function castConvexVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _subShapeIdBitsA, posAX, posAY, posAZ, quatAX, quatAY, quatAZ, quatAW, scaleAX, scaleAY, scaleAZ, displacementAX, displacementAY, displacementAZ, shapeB, _subShapeIdB, _subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+function castConvexVsTriangleMeshPlaced(collector, settings, shapeA, shapeB, p) {
 	const meshShape = shapeB;
 	const buffer = meshShape.bvh.buffer;
 	const meshData = meshShape.data;
 	if (buffer.length === 0) return;
-	set$7(_castConvexVsTriangleMesh_posA, posAX, posAY, posAZ);
-	set$4(_castConvexVsTriangleMesh_quatA, quatAX, quatAY, quatAZ, quatAW);
-	set$7(_castConvexVsTriangleMesh_scaleA, scaleAX, scaleAY, scaleAZ);
-	set$7(_castConvexVsTriangleMesh_displacementA, displacementAX, displacementAY, displacementAZ);
-	set$7(_castConvexVsTriangleMesh_posB, posBX, posBY, posBZ);
-	set$4(_castConvexVsTriangleMesh_quatB, quatBX, quatBY, quatBZ, quatBW);
-	set$7(_castConvexVsTriangleMesh_scaleB, scaleBX, scaleBY, scaleBZ);
+	const state = getMeshCastState();
+	const stackNodes = state.stackNodes;
+	const stackDist = state.stackDist;
+	const displacementInB = state.displacementInB;
+	const scaleA = state.scaleA;
+	const scaleB = state.scaleB;
+	const movementHint = state.activeEdgeMovementDirection;
+	const castShapeHit = state.hit;
+	const subShapeIdA = p[0];
+	const subShapeIdB = p[12];
+	const subShapeIdBitsB = p[13];
+	readPlacement(_castConvexVsTriangleMesh_posA, _castConvexVsTriangleMesh_quatA, scaleA, p, 0);
+	readPlacement(_castConvexVsTriangleMesh_posB, _castConvexVsTriangleMesh_quatB, scaleB, p, 12);
+	readDisplacement(_castConvexVsTriangleMesh_displacementA, p);
+	const scaleBX = scaleB[0];
+	const scaleBY = scaleB[1];
+	const scaleBZ = scaleB[2];
 	const transformA = fromRotationTranslation(_castConvexVsTriangleMesh_AtoWorld, _castConvexVsTriangleMesh_quatA, _castConvexVsTriangleMesh_posA);
-	const targetTransform = fromRotationTranslation(_castConvexVsTriangleMesh_BtoWorld, _castConvexVsTriangleMesh_quatB, _castConvexVsTriangleMesh_posB);
+	const targetTransform = fromRotationTranslation(state.BtoWorld, _castConvexVsTriangleMesh_quatB, _castConvexVsTriangleMesh_posB);
 	invert(_castConvexVsTriangleMesh_invBtoWorld, targetTransform);
-	const castTransform = multiply(_castConvexVsTriangleMesh_AtoB, _castConvexVsTriangleMesh_invBtoWorld, transformA);
-	multiply3x3Vec(_castConvexVsTriangleMesh_displacementInB, _castConvexVsTriangleMesh_invBtoWorld, _castConvexVsTriangleMesh_displacementA);
-	scale$1(_castConvexVsTriangleMesh_sweptAABB, shapeA.aabb, _castConvexVsTriangleMesh_scaleA);
+	const castTransform = multiply(state.AtoB, _castConvexVsTriangleMesh_invBtoWorld, transformA);
+	multiply3x3Vec(displacementInB, _castConvexVsTriangleMesh_invBtoWorld, _castConvexVsTriangleMesh_displacementA);
+	scale$1(_castConvexVsTriangleMesh_sweptAABB, shapeA.aabb, scaleA);
 	transformMat4(_castConvexVsTriangleMesh_sweptAABB, _castConvexVsTriangleMesh_sweptAABB, castTransform);
-	divideBoxByScale(_castConvexVsTriangleMesh_sweptAABB, _castConvexVsTriangleMesh_scaleB);
-	set$7(_castConvexVsTriangleMesh_walkDisplacement, _castConvexVsTriangleMesh_displacementInB[0] / scaleBX, _castConvexVsTriangleMesh_displacementInB[1] / scaleBY, _castConvexVsTriangleMesh_displacementInB[2] / scaleBZ);
+	divideBoxByScale(_castConvexVsTriangleMesh_sweptAABB, scaleB);
+	set$7(_castConvexVsTriangleMesh_walkDisplacement, displacementInB[0] / scaleBX, displacementInB[1] / scaleBY, displacementInB[2] / scaleBZ);
 	const supportMode = settings.useShrunkenShapeAndConvexRadius ? 1 : 2;
-	const supportA = _castConvexVsTriangleMesh_supportA;
-	setShapeSupport(supportA, shapeA, supportMode, _castConvexVsTriangleMesh_scaleA);
-	const scaleSign = isScaleInsideOut$1(_castConvexVsTriangleMesh_scaleB) ? -1 : 1;
+	const extra = settings.extraConvexRadius;
+	const supportA = state.supportA;
+	setShapeSupport(supportA, shapeA, supportMode, scaleA);
+	const limits = state.limits;
+	limits[0] = settings.collisionTolerance;
+	limits[1] = supportA.convexRadius + extra;
+	limits[2] = 0;
+	limits[4] = settings.penetrationTolerance;
+	const scaleSign = isScaleInsideOut$1(scaleB) ? -1 : 1;
 	const mat4_BtoWorld = targetTransform;
 	conjugate(_castConvexVsTriangleMesh_inverseQuaternionB, _castConvexVsTriangleMesh_quatB);
-	transformQuat(_castConvexVsTriangleMesh_activeEdgeMovementDirection, settings.activeEdgeMovementDirection, _castConvexVsTriangleMesh_inverseQuaternionB);
-	const rayOriginX = (_castConvexVsTriangleMesh_sweptAABB[0] + _castConvexVsTriangleMesh_sweptAABB[3]) * .5;
-	const rayOriginY = (_castConvexVsTriangleMesh_sweptAABB[1] + _castConvexVsTriangleMesh_sweptAABB[4]) * .5;
-	const rayOriginZ = (_castConvexVsTriangleMesh_sweptAABB[2] + _castConvexVsTriangleMesh_sweptAABB[5]) * .5;
+	transformQuat(movementHint, settings.activeEdgeMovementDirection, _castConvexVsTriangleMesh_inverseQuaternionB);
 	const rayLength = length(_castConvexVsTriangleMesh_walkDisplacement);
 	const invRayLength = rayLength > 1e-10 ? 1 / rayLength : 0;
-	const rayDirX = _castConvexVsTriangleMesh_walkDisplacement[0] * invRayLength;
-	const rayDirY = _castConvexVsTriangleMesh_walkDisplacement[1] * invRayLength;
-	const rayDirZ = _castConvexVsTriangleMesh_walkDisplacement[2] * invRayLength;
-	const halfExtents = _castConvexVsTriangleMesh_halfExtents;
-	const extra = settings.extraConvexRadius;
-	halfExtents[0] = (_castConvexVsTriangleMesh_sweptAABB[3] - _castConvexVsTriangleMesh_sweptAABB[0]) * .5 + extra / Math.abs(scaleBX);
-	halfExtents[1] = (_castConvexVsTriangleMesh_sweptAABB[4] - _castConvexVsTriangleMesh_sweptAABB[1]) * .5 + extra / Math.abs(scaleBY);
-	halfExtents[2] = (_castConvexVsTriangleMesh_sweptAABB[5] - _castConvexVsTriangleMesh_sweptAABB[2]) * .5 + extra / Math.abs(scaleBZ);
+	const box = state.box;
+	box[0] = (_castConvexVsTriangleMesh_sweptAABB[0] + _castConvexVsTriangleMesh_sweptAABB[3]) * .5;
+	box[1] = (_castConvexVsTriangleMesh_sweptAABB[1] + _castConvexVsTriangleMesh_sweptAABB[4]) * .5;
+	box[2] = (_castConvexVsTriangleMesh_sweptAABB[2] + _castConvexVsTriangleMesh_sweptAABB[5]) * .5;
+	box[3] = _castConvexVsTriangleMesh_walkDisplacement[0] * invRayLength;
+	box[4] = _castConvexVsTriangleMesh_walkDisplacement[1] * invRayLength;
+	box[5] = _castConvexVsTriangleMesh_walkDisplacement[2] * invRayLength;
+	box[6] = (_castConvexVsTriangleMesh_sweptAABB[3] - _castConvexVsTriangleMesh_sweptAABB[0]) * .5 + extra / Math.abs(scaleBX);
+	box[7] = (_castConvexVsTriangleMesh_sweptAABB[4] - _castConvexVsTriangleMesh_sweptAABB[1]) * .5 + extra / Math.abs(scaleBY);
+	box[8] = (_castConvexVsTriangleMesh_sweptAABB[5] - _castConvexVsTriangleMesh_sweptAABB[2]) * .5 + extra / Math.abs(scaleBZ);
+	box[9] = rayLength;
 	let stackSize = 0;
-	_castConvexVsTriangleMesh_stackNodes[stackSize] = 0;
-	_castConvexVsTriangleMesh_stackDist[stackSize] = 0;
+	stackNodes[stackSize] = 0;
+	stackDist[stackSize] = 0;
 	stackSize++;
-	const expandedBounds = _castConvexVsTriangleMesh_expandedBounds;
 	while (stackSize > 0) {
 		stackSize--;
-		const nodeOffset = _castConvexVsTriangleMesh_stackNodes[stackSize];
-		if (_castConvexVsTriangleMesh_stackDist[stackSize] >= Math.max(11754943508222875e-54, collector.earlyOutFraction)) continue;
+		const nodeOffset = stackNodes[stackSize];
+		if (stackDist[stackSize] >= Math.max(11754943508222875e-54, collector.earlyOutFraction)) continue;
 		if (nodeIsLeaf(buffer, nodeOffset)) {
 			const triStart = nodeTriStart(buffer, nodeOffset);
 			const triCount = nodeTriCount(buffer, nodeOffset);
 			const triangleAABBs = meshData.triangleAABBs;
 			for (let i = 0; i < triCount; i++) {
 				const triangleIndex = triStart + i;
-				const aabbOffset = triangleIndex * 6;
-				const triBounds = _castConvexVsTriangleMesh_triExpandedBounds;
-				triBounds[0] = triangleAABBs[aabbOffset] - halfExtents[0];
-				triBounds[1] = triangleAABBs[aabbOffset + 1] - halfExtents[1];
-				triBounds[2] = triangleAABBs[aabbOffset + 2] - halfExtents[2];
-				triBounds[3] = triangleAABBs[aabbOffset + 3] + halfExtents[0];
-				triBounds[4] = triangleAABBs[aabbOffset + 4] + halfExtents[1];
-				triBounds[5] = triangleAABBs[aabbOffset + 5] + halfExtents[2];
-				if (!rayHitsBox3(rayOriginX, rayOriginY, rayOriginZ, rayDirX, rayDirY, rayDirZ, rayLength, triBounds[0], triBounds[1], triBounds[2], triBounds[3], triBounds[4], triBounds[5])) continue;
+				setSweptBoxDistance(_castVsTriangleMesh_distances, 0, box, triangleAABBs, triangleIndex * 6);
+				if (_castVsTriangleMesh_distances[0] === Infinity) continue;
 				if (collector.earlyOutFraction <= -Infinity) return;
 				getTriangleVertices(_castConvexVsTriangleMesh_getTriangleVertices_a, _castConvexVsTriangleMesh_getTriangleVertices_b, _castConvexVsTriangleMesh_getTriangleVertices_c, meshData, triangleIndex);
-				const a = mul(_castConvexVsTriangleMesh_triangleA, _castConvexVsTriangleMesh_getTriangleVertices_a, _castConvexVsTriangleMesh_scaleB);
-				const b = mul(_castConvexVsTriangleMesh_triangleB, _castConvexVsTriangleMesh_getTriangleVertices_b, _castConvexVsTriangleMesh_scaleB);
-				const c = mul(_castConvexVsTriangleMesh_triangleC, _castConvexVsTriangleMesh_getTriangleVertices_c, _castConvexVsTriangleMesh_scaleB);
+				const a = mul(_castConvexVsTriangleMesh_triangleA, _castConvexVsTriangleMesh_getTriangleVertices_a, scaleB);
+				const b = mul(_castConvexVsTriangleMesh_triangleB, _castConvexVsTriangleMesh_getTriangleVertices_b, scaleB);
+				const c = mul(_castConvexVsTriangleMesh_triangleC, _castConvexVsTriangleMesh_getTriangleVertices_c, scaleB);
 				const normal = scale$4(_castConvexVsTriangleMesh_triangleNormal, cross(_castConvexVsTriangleMesh_triangleNormal, sub(_castConvexVsTriangleMesh_edgeA, b, a), sub(_castConvexVsTriangleMesh_edgeB, c, a)), scaleSign);
-				const backFacing = dot$2(normal, _castConvexVsTriangleMesh_displacementInB) > 0;
+				const backFacing = dot$2(normal, displacementInB) > 0;
 				if (!settings.collideWithBackfacesTriangles && backFacing) continue;
 				setTriangleSupport(_castConvexVsTriangleMesh_triangleSupport, a, b, c);
-				penetrationCastShape(_castConvexVsTriangleMesh_gjkResult, castTransform, supportA, _castConvexVsTriangleMesh_triangleSupport, _castConvexVsTriangleMesh_displacementInB, settings.collisionTolerance, settings.penetrationTolerance, supportA.convexRadius + settings.extraConvexRadius, 0, collector.earlyOutFraction, settings.returnDeepestPoint);
+				limits[3] = collector.earlyOutFraction;
+				penetrationCastShapeWithLimits(_castConvexVsTriangleMesh_gjkResult, castTransform, supportA, _castConvexVsTriangleMesh_triangleSupport, displacementInB, limits, settings.returnDeepestPoint);
 				if (!_castConvexVsTriangleMesh_gjkResult.hit) continue;
 				const fraction = _castConvexVsTriangleMesh_gjkResult.lambda;
 				const penetrationDepth = length(sub(_castConvexVsTriangleMesh_penetrationDifference, _castConvexVsTriangleMesh_gjkResult.pointA, _castConvexVsTriangleMesh_gjkResult.pointB));
@@ -26097,97 +26313,88 @@ function castConvexVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _sub
 				if (settings.collideOnlyWithActiveEdges && triangleActiveEdges !== 7) {
 					if (backFacing) copy$9(_castConvexVsTriangleMesh_triangleNormalForFix, normal);
 					else negate(_castConvexVsTriangleMesh_triangleNormalForFix, normal);
-					const correctedAxis = fixNormal(a, b, c, _castConvexVsTriangleMesh_triangleNormalForFix, triangleActiveEdges, _castConvexVsTriangleMesh_gjkResult.pointB, _castConvexVsTriangleMesh_gjkResult.separatingAxis, _castConvexVsTriangleMesh_activeEdgeMovementDirection);
+					const correctedAxis = fixNormal(a, b, c, _castConvexVsTriangleMesh_triangleNormalForFix, triangleActiveEdges, _castConvexVsTriangleMesh_gjkResult.pointB, _castConvexVsTriangleMesh_gjkResult.separatingAxis, movementHint);
 					copy$9(_castConvexVsTriangleMesh_gjkResult.separatingAxis, correctedAxis);
 				}
 				transformMat4$1(_castConvexVsTriangleMesh_worldPointA, _castConvexVsTriangleMesh_gjkResult.pointA, mat4_BtoWorld);
 				transformMat4$1(_castConvexVsTriangleMesh_worldPointB, _castConvexVsTriangleMesh_gjkResult.pointB, mat4_BtoWorld);
-				multiply3x3Vec(_castConvexVsTriangleMesh_castShapeHit.penetrationAxis, mat4_BtoWorld, _castConvexVsTriangleMesh_gjkResult.separatingAxis);
-				_castConvexVsTriangleMesh_castShapeHit.status = 1;
-				_castConvexVsTriangleMesh_castShapeHit.fraction = _castConvexVsTriangleMesh_gjkResult.lambda;
-				copy$9(_castConvexVsTriangleMesh_castShapeHit.pointA, _castConvexVsTriangleMesh_worldPointA);
-				copy$9(_castConvexVsTriangleMesh_castShapeHit.pointB, _castConvexVsTriangleMesh_worldPointB);
-				normalize$2(_castConvexVsTriangleMesh_castShapeHit.normal, _castConvexVsTriangleMesh_castShapeHit.penetrationAxis);
-				negate(_castConvexVsTriangleMesh_castShapeHit.normal, _castConvexVsTriangleMesh_castShapeHit.normal);
-				_castConvexVsTriangleMesh_castShapeHit.penetrationDepth = penetrationDepth;
-				_castConvexVsTriangleMesh_castShapeHit.subShapeIdA = subShapeIdA;
-				_castConvexVsTriangleMesh_subShapeIdBuilder.value = _subShapeIdB;
-				_castConvexVsTriangleMesh_subShapeIdBuilder.currentBit = _subShapeIdBitsB;
+				multiply3x3Vec(castShapeHit.penetrationAxis, mat4_BtoWorld, _castConvexVsTriangleMesh_gjkResult.separatingAxis);
+				castShapeHit.status = 1;
+				castShapeHit.fraction = _castConvexVsTriangleMesh_gjkResult.lambda;
+				copy$9(castShapeHit.pointA, _castConvexVsTriangleMesh_worldPointA);
+				copy$9(castShapeHit.pointB, _castConvexVsTriangleMesh_worldPointB);
+				normalize$2(castShapeHit.normal, castShapeHit.penetrationAxis);
+				negate(castShapeHit.normal, castShapeHit.normal);
+				castShapeHit.penetrationDepth = penetrationDepth;
+				castShapeHit.subShapeIdA = subShapeIdA;
+				_castConvexVsTriangleMesh_subShapeIdBuilder.value = subShapeIdB;
+				_castConvexVsTriangleMesh_subShapeIdBuilder.currentBit = subShapeIdBitsB;
 				pushIndex(_castConvexVsTriangleMesh_subShapeIdBuilder, _castConvexVsTriangleMesh_subShapeIdBuilder, triangleIndex, meshData.triangleCount);
-				_castConvexVsTriangleMesh_castShapeHit.subShapeIdB = _castConvexVsTriangleMesh_subShapeIdBuilder.value;
-				_castConvexVsTriangleMesh_castShapeHit.bodyIdB = collector.bodyIdB;
+				castShapeHit.subShapeIdB = _castConvexVsTriangleMesh_subShapeIdBuilder.value;
+				castShapeHit.bodyIdB = collector.bodyIdB;
 				if (settings.collectFaces) {
 					const normalInA = negate(_castConvexVsTriangleMesh_faceNormal, _castConvexVsTriangleMesh_gjkResult.separatingAxis);
 					multiply3x3TransposedVec(normalInA, castTransform, normalInA);
 					copy$5(_castConvexVsTriangleMesh_AtoWorldAtContact, castTransform);
-					_castConvexVsTriangleMesh_AtoWorldAtContact[12] += _castConvexVsTriangleMesh_gjkResult.lambda * _castConvexVsTriangleMesh_displacementInB[0];
-					_castConvexVsTriangleMesh_AtoWorldAtContact[13] += _castConvexVsTriangleMesh_gjkResult.lambda * _castConvexVsTriangleMesh_displacementInB[1];
-					_castConvexVsTriangleMesh_AtoWorldAtContact[14] += _castConvexVsTriangleMesh_gjkResult.lambda * _castConvexVsTriangleMesh_displacementInB[2];
+					_castConvexVsTriangleMesh_AtoWorldAtContact[12] += _castConvexVsTriangleMesh_gjkResult.lambda * displacementInB[0];
+					_castConvexVsTriangleMesh_AtoWorldAtContact[13] += _castConvexVsTriangleMesh_gjkResult.lambda * displacementInB[1];
+					_castConvexVsTriangleMesh_AtoWorldAtContact[14] += _castConvexVsTriangleMesh_gjkResult.lambda * displacementInB[2];
 					multiply(_castConvexVsTriangleMesh_AtoWorldAtContact, targetTransform, _castConvexVsTriangleMesh_AtoWorldAtContact);
-					getShapeSupportingFace(_castConvexVsTriangleMesh_castShapeHit.faceA, shapeA, EMPTY_SUB_SHAPE_ID, normalInA, _castConvexVsTriangleMesh_AtoWorldAtContact, _castConvexVsTriangleMesh_scaleA);
+					getShapeSupportingFace(castShapeHit.faceA, shapeA, EMPTY_SUB_SHAPE_ID, normalInA, _castConvexVsTriangleMesh_AtoWorldAtContact, scaleA);
 					const faceSecond = scaleSign < 0 ? c : b;
 					const faceThird = scaleSign < 0 ? b : c;
-					_castConvexVsTriangleMesh_castShapeHit.faceB.numVertices = 3;
-					_castConvexVsTriangleMesh_castShapeHit.faceB.vertices[0] = a[0];
-					_castConvexVsTriangleMesh_castShapeHit.faceB.vertices[1] = a[1];
-					_castConvexVsTriangleMesh_castShapeHit.faceB.vertices[2] = a[2];
-					_castConvexVsTriangleMesh_castShapeHit.faceB.vertices[3] = faceSecond[0];
-					_castConvexVsTriangleMesh_castShapeHit.faceB.vertices[4] = faceSecond[1];
-					_castConvexVsTriangleMesh_castShapeHit.faceB.vertices[5] = faceSecond[2];
-					_castConvexVsTriangleMesh_castShapeHit.faceB.vertices[6] = faceThird[0];
-					_castConvexVsTriangleMesh_castShapeHit.faceB.vertices[7] = faceThird[1];
-					_castConvexVsTriangleMesh_castShapeHit.faceB.vertices[8] = faceThird[2];
-					transformFaceWithMat4RotationTranslation(_castConvexVsTriangleMesh_castShapeHit.faceB, mat4_BtoWorld);
+					castShapeHit.faceB.numVertices = 3;
+					castShapeHit.faceB.vertices[0] = a[0];
+					castShapeHit.faceB.vertices[1] = a[1];
+					castShapeHit.faceB.vertices[2] = a[2];
+					castShapeHit.faceB.vertices[3] = faceSecond[0];
+					castShapeHit.faceB.vertices[4] = faceSecond[1];
+					castShapeHit.faceB.vertices[5] = faceSecond[2];
+					castShapeHit.faceB.vertices[6] = faceThird[0];
+					castShapeHit.faceB.vertices[7] = faceThird[1];
+					castShapeHit.faceB.vertices[8] = faceThird[2];
+					transformFaceWithMat4RotationTranslation(castShapeHit.faceB, mat4_BtoWorld);
 				} else {
-					_castConvexVsTriangleMesh_castShapeHit.faceA.numVertices = 0;
-					_castConvexVsTriangleMesh_castShapeHit.faceB.numVertices = 0;
+					castShapeHit.faceA.numVertices = 0;
+					castShapeHit.faceB.numVertices = 0;
 				}
-				collector.addHit(_castConvexVsTriangleMesh_castShapeHit);
+				addMeshCastHit(collector, castShapeHit);
 			}
 		} else {
 			const leftOffset = nodeLeft(nodeOffset);
 			const rightOffset = nodeRight(buffer, nodeOffset);
-			expandedBounds[0] = buffer[leftOffset + 0] - halfExtents[0];
-			expandedBounds[1] = buffer[leftOffset + 1] - halfExtents[1];
-			expandedBounds[2] = buffer[leftOffset + 2] - halfExtents[2];
-			expandedBounds[3] = buffer[leftOffset + 3] + halfExtents[0];
-			expandedBounds[4] = buffer[leftOffset + 4] + halfExtents[1];
-			expandedBounds[5] = buffer[leftOffset + 5] + halfExtents[2];
-			const leftDist = rayDistanceToBox3(rayOriginX, rayOriginY, rayOriginZ, rayDirX, rayDirY, rayDirZ, rayLength, expandedBounds[0], expandedBounds[1], expandedBounds[2], expandedBounds[3], expandedBounds[4], expandedBounds[5]);
-			expandedBounds[0] = buffer[rightOffset + 0] - halfExtents[0];
-			expandedBounds[1] = buffer[rightOffset + 1] - halfExtents[1];
-			expandedBounds[2] = buffer[rightOffset + 2] - halfExtents[2];
-			expandedBounds[3] = buffer[rightOffset + 3] + halfExtents[0];
-			expandedBounds[4] = buffer[rightOffset + 4] + halfExtents[1];
-			expandedBounds[5] = buffer[rightOffset + 5] + halfExtents[2];
-			const rightDist = rayDistanceToBox3(rayOriginX, rayOriginY, rayOriginZ, rayDirX, rayDirY, rayDirZ, rayLength, expandedBounds[0], expandedBounds[1], expandedBounds[2], expandedBounds[3], expandedBounds[4], expandedBounds[5]);
+			setSweptBoxDistance(_castVsTriangleMesh_distances, 0, box, buffer, leftOffset);
+			setSweptBoxDistance(_castVsTriangleMesh_distances, 1, box, buffer, rightOffset);
+			const leftDist = _castVsTriangleMesh_distances[0];
+			const rightDist = _castVsTriangleMesh_distances[1];
 			const positiveEarlyOut = Math.max(FLT_MIN, collector.earlyOutFraction);
 			if (leftDist <= rightDist) {
 				if (rightDist < positiveEarlyOut) {
-					_castConvexVsTriangleMesh_stackNodes[stackSize] = rightOffset;
-					_castConvexVsTriangleMesh_stackDist[stackSize] = rightDist;
+					stackNodes[stackSize] = rightOffset;
+					stackDist[stackSize] = rightDist;
 					stackSize++;
 				}
 				if (leftDist < positiveEarlyOut) {
-					_castConvexVsTriangleMesh_stackNodes[stackSize] = leftOffset;
-					_castConvexVsTriangleMesh_stackDist[stackSize] = leftDist;
+					stackNodes[stackSize] = leftOffset;
+					stackDist[stackSize] = leftDist;
 					stackSize++;
 				}
 			} else {
 				if (leftDist < positiveEarlyOut) {
-					_castConvexVsTriangleMesh_stackNodes[stackSize] = leftOffset;
-					_castConvexVsTriangleMesh_stackDist[stackSize] = leftDist;
+					stackNodes[stackSize] = leftOffset;
+					stackDist[stackSize] = leftDist;
 					stackSize++;
 				}
 				if (rightDist < positiveEarlyOut) {
-					_castConvexVsTriangleMesh_stackNodes[stackSize] = rightOffset;
-					_castConvexVsTriangleMesh_stackDist[stackSize] = rightDist;
+					stackNodes[stackSize] = rightOffset;
+					stackDist[stackSize] = rightDist;
 					stackSize++;
 				}
 			}
 		}
 	}
 }
+const castConvexVsTriangleMesh = /* @__PURE__ */ placedCastFn(castConvexVsTriangleMeshPlaced);
 const castTriangleMeshVsConvex = /* @__PURE__ */ reversedCastShapeVsShape(castConvexVsTriangleMesh);
 const _collideConvexVsTriangleMesh_collideShapeHit = /* @__PURE__ */ createCollideShapeHit();
 const _collideConvexVsTriangleMesh_temp_faceDirA = /* @__PURE__ */ create$47();
@@ -26597,14 +26804,7 @@ function collideSphereVsTriangleMeshPlaced(collector, settings, shapeA, shapeB, 
 }
 const collideSphereVsTriangleMesh = /* @__PURE__ */ placedCollideFn(collideSphereVsTriangleMeshPlaced);
 const collideTriangleMeshVsSphere = /* @__PURE__ */ reversedCollideShapeVsShape(collideSphereVsTriangleMesh);
-const _castSphereVsTriangleMesh_start = /* @__PURE__ */ create$47();
-const _castSphereVsTriangleMesh_direction = /* @__PURE__ */ create$47();
 const _castSphereVsTriangleMesh_walkDisplacement = /* @__PURE__ */ create$47();
-const _castSphereVsTriangleMesh_posB = /* @__PURE__ */ create$47();
-const _castSphereVsTriangleMesh_scaleB = /* @__PURE__ */ create$47();
-const _castSphereVsTriangleMesh_expandedBounds = /* @__PURE__ */ create$38();
-const _castSphereVsTriangleMesh_stackNodes = [];
-const _castSphereVsTriangleMesh_stackDist = [];
 const _castSphereVsTriangleMesh_v0 = /* @__PURE__ */ create$47();
 const _castSphereVsTriangleMesh_v1 = /* @__PURE__ */ create$47();
 const _castSphereVsTriangleMesh_v2 = /* @__PURE__ */ create$47();
@@ -26618,7 +26818,6 @@ const _castSphereVsTriangleMesh_edge1 = /* @__PURE__ */ create$47();
 const _castSphereVsTriangleMesh_edge2 = /* @__PURE__ */ create$47();
 const _castSphereVsTriangleMesh_triangleNormal = /* @__PURE__ */ create$47();
 const _castSphereVsTriangleMesh_closestPointResult = /* @__PURE__ */ createClosestPointOnTriangleResult();
-const _castSphereVsTriangleMesh_hit = /* @__PURE__ */ createCastShapeHit();
 const _castSphereVsTriangleMesh_subShapeIdBuilder = /* @__PURE__ */ builder();
 const _castSphereVsTriangleMesh_origin = /* @__PURE__ */ create$47();
 const _castSphereVsTriangleMesh_triangleNormalForFix = /* @__PURE__ */ create$47();
@@ -26640,7 +26839,7 @@ const _castSphereVsTriangleMesh_v2Rel = /* @__PURE__ */ create$47();
 const _castSphereVsTriangleMesh_barycentric = /* @__PURE__ */ createBarycentricCoordinatesResult();
 const _castSphereVsTriangleMesh_p = /* @__PURE__ */ create$47();
 /** helper to add a cast hit with active edge detection for sphere vs triangle mesh */
-function castSphereVsTriangleMeshAddHit(collector, settings, meshShape, subShapeIdA, subShapeIdB, subShapeIdBitsB, start, posB, m0, m1, m2, m4, m5, m6, m8, m9, m10, v0, v1, v2, backFacing, triangleNormal, triangleActiveEdges, triangleIndex, fraction, contactPointA, contactPointB, contactNormal) {
+function castSphereVsTriangleMeshAddHit(collector, settings, meshShape, subShapeIdA, subShapeIdB, subShapeIdBitsB, hit, start, posB, m0, m1, m2, m4, m5, m6, m8, m9, m10, v0, v1, v2, backFacing, triangleNormal, triangleActiveEdges, triangleIndex, fraction, contactPointA, contactPointB, contactNormal) {
 	let finalContactNormal = contactNormal;
 	if (settings.collideOnlyWithActiveEdges && triangleActiveEdges !== 7) {
 		const edgeDir = settings.activeEdgeMovementDirection;
@@ -26650,7 +26849,6 @@ function castSphereVsTriangleMeshAddHit(collector, settings, meshShape, subShape
 		movement[2] = m8 * edgeDir[0] + m9 * edgeDir[1] + m10 * edgeDir[2];
 		finalContactNormal = fixNormal(v0, v1, v2, backFacing ? triangleNormal : negate(_castSphereVsTriangleMesh_triangleNormalForFix, triangleNormal), triangleActiveEdges, contactPointB, contactNormal, movement);
 	}
-	const hit = _castSphereVsTriangleMesh_hit;
 	const pointAX = start[0] + contactPointA[0];
 	const pointAY = start[1] + contactPointA[1];
 	const pointAZ = start[2] + contactPointA[2];
@@ -26682,21 +26880,44 @@ function castSphereVsTriangleMeshAddHit(collector, settings, meshShape, subShape
 	hit.bodyIdB = collector.bodyIdB;
 	hit.faceA.numVertices = 0;
 	hit.faceB.numVertices = 0;
-	collector.addHit(hit);
+	addMeshCastHit(collector, hit);
 }
 /**
 * Specialized cast function for sphere vs triangle mesh.
 * Direct geometric tests instead of GJK for 3-5x performance improvement.
 */
-function castSphereVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _subShapeIdBitsA, posAX, posAY, posAZ, _quatAX, _quatAY, _quatAZ, _quatAW, scaleAX, _scaleAY, _scaleAZ, displacementAX, displacementAY, displacementAZ, shapeB, subShapeIdB, subShapeIdBitsB, posBX, posBY, posBZ, quatBX, quatBY, quatBZ, quatBW, scaleBX, scaleBY, scaleBZ) {
+function castSphereVsTriangleMeshPlaced(collector, settings, shapeA, shapeB, p) {
 	const sphereShape = shapeA;
 	const meshShape = shapeB;
 	const buffer = meshShape.bvh.buffer;
 	const meshData = meshShape.data;
 	if (buffer.length === 0) return;
+	const state = getMeshCastState();
+	const stackNodes = state.stackNodes;
+	const stackDist = state.stackDist;
+	const subShapeIdA = p[0];
+	const posAX = p[2];
+	const posAY = p[3];
+	const posAZ = p[4];
+	const scaleAX = p[9];
+	const subShapeIdB = p[12];
+	const subShapeIdBitsB = p[13];
+	const posBX = p[14];
+	const posBY = p[15];
+	const posBZ = p[16];
+	const quatBX = p[17];
+	const quatBY = p[18];
+	const quatBZ = p[19];
+	const quatBW = p[20];
+	const scaleBX = p[21];
+	const scaleBY = p[22];
+	const scaleBZ = p[23];
+	const displacementAX = p[24];
+	const displacementAY = p[25];
+	const displacementAZ = p[26];
 	const sphereRadius = Math.abs(scaleAX) * sphereShape.radius + settings.extraConvexRadius;
-	const posB = set$7(_castSphereVsTriangleMesh_posB, posBX, posBY, posBZ);
-	const scaleB = set$7(_castSphereVsTriangleMesh_scaleB, scaleBX, scaleBY, scaleBZ);
+	const posB = set$7(state.posB, posBX, posBY, posBZ);
+	const scaleB = set$7(state.scaleB, scaleBX, scaleBY, scaleBZ);
 	const x2 = quatBX + quatBX;
 	const y2 = quatBY + quatBY;
 	const z2 = quatBZ + quatBZ;
@@ -26718,39 +26939,40 @@ function castSphereVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _sub
 	const m8 = zx + wy;
 	const m9 = zy - wx;
 	const m10 = 1 - xx - yy;
-	const start = _castSphereVsTriangleMesh_start;
+	const start = state.start;
 	const startOffsetX = posAX - posBX;
 	const startOffsetY = posAY - posBY;
 	const startOffsetZ = posAZ - posBZ;
 	start[0] = m0 * startOffsetX + m1 * startOffsetY + m2 * startOffsetZ;
 	start[1] = m4 * startOffsetX + m5 * startOffsetY + m6 * startOffsetZ;
 	start[2] = m8 * startOffsetX + m9 * startOffsetY + m10 * startOffsetZ;
-	const direction = _castSphereVsTriangleMesh_direction;
+	const direction = state.displacementInB;
 	direction[0] = m0 * displacementAX + m1 * displacementAY + m2 * displacementAZ;
 	direction[1] = m4 * displacementAX + m5 * displacementAY + m6 * displacementAZ;
 	direction[2] = m8 * displacementAX + m9 * displacementAY + m10 * displacementAZ;
 	const scaleSign = isScaleInsideOut$1(scaleB) ? -1 : 1;
-	const rayOriginX = start[0] / scaleBX;
-	const rayOriginY = start[1] / scaleBY;
-	const rayOriginZ = start[2] / scaleBZ;
 	const walkDisplacement = set$7(_castSphereVsTriangleMesh_walkDisplacement, direction[0] / scaleBX, direction[1] / scaleBY, direction[2] / scaleBZ);
 	const rayLength = length(walkDisplacement);
 	const invRayLength = rayLength > 1e-10 ? 1 / rayLength : 0;
-	const rayDirX = walkDisplacement[0] * invRayLength;
-	const rayDirY = walkDisplacement[1] * invRayLength;
-	const rayDirZ = walkDisplacement[2] * invRayLength;
-	const walkRadiusX = sphereRadius / Math.abs(scaleBX);
-	const walkRadiusY = sphereRadius / Math.abs(scaleBY);
-	const walkRadiusZ = sphereRadius / Math.abs(scaleBZ);
+	const box = state.box;
+	box[0] = start[0] / scaleBX;
+	box[1] = start[1] / scaleBY;
+	box[2] = start[2] / scaleBZ;
+	box[3] = walkDisplacement[0] * invRayLength;
+	box[4] = walkDisplacement[1] * invRayLength;
+	box[5] = walkDisplacement[2] * invRayLength;
+	box[6] = sphereRadius / Math.abs(scaleBX);
+	box[7] = sphereRadius / Math.abs(scaleBY);
+	box[8] = sphereRadius / Math.abs(scaleBZ);
+	box[9] = rayLength;
 	let stackSize = 0;
-	_castSphereVsTriangleMesh_stackNodes[stackSize] = 0;
-	_castSphereVsTriangleMesh_stackDist[stackSize] = 0;
+	stackNodes[stackSize] = 0;
+	stackDist[stackSize] = 0;
 	stackSize++;
-	const expandedBounds = _castSphereVsTriangleMesh_expandedBounds;
 	while (stackSize > 0) {
 		stackSize--;
-		const nodeOffset = _castSphereVsTriangleMesh_stackNodes[stackSize];
-		if (_castSphereVsTriangleMesh_stackDist[stackSize] >= Math.max(11754943508222875e-54, collector.earlyOutFraction)) continue;
+		const nodeOffset = stackNodes[stackSize];
+		if (stackDist[stackSize] >= Math.max(11754943508222875e-54, collector.earlyOutFraction)) continue;
 		if (nodeIsLeaf(buffer, nodeOffset)) {
 			const triStart = nodeTriStart(buffer, nodeOffset);
 			const triCount = nodeTriCount(buffer, nodeOffset);
@@ -26784,7 +27006,9 @@ function castSphereVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _sub
 						const penetrationDepth = sphereRadius - qLen;
 						if (-penetrationDepth >= collector.earlyOutFraction) continue;
 						const contactNormal = qLen > 0 ? scale$4(_castSphereVsTriangleMesh_contactNormal, q, 1 / qLen) : set$7(_castSphereVsTriangleMesh_contactNormal, 0, 1, 0);
-						castSphereVsTriangleMeshAddHit(collector, settings, meshShape, subShapeIdA, subShapeIdB, subShapeIdBitsB, start, posB, m0, m1, m2, m4, m5, m6, m8, m9, m10, rv0, rv1, rv2, backFacing, triangleNormal, triangleActiveEdges, triangleIndex, 0, scaleAndAdd(_castSphereVsTriangleMesh_contactPointA, q, contactNormal, penetrationDepth), q, contactNormal);
+						const contactPointA = scaleAndAdd(_castSphereVsTriangleMesh_contactPointA, q, contactNormal, penetrationDepth);
+						const contactPointB = q;
+						castSphereVsTriangleMeshAddHit(collector, settings, meshShape, subShapeIdA, subShapeIdB, subShapeIdBitsB, state.hit, start, posB, m0, m1, m2, m4, m5, m6, m8, m9, m10, rv0, rv1, rv2, backFacing, triangleNormal, triangleActiveEdges, triangleIndex, 0, contactPointA, contactPointB, contactNormal);
 						continue;
 					}
 				}
@@ -26798,7 +27022,8 @@ function castSphereVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _sub
 							const barycentric = _castSphereVsTriangleMesh_barycentric;
 							computeBarycentricCoordinates3d(barycentric, subtract$1(_castSphereVsTriangleMesh_v0Rel, rv0, p), subtract$1(_castSphereVsTriangleMesh_v1Rel, rv1, p), subtract$1(_castSphereVsTriangleMesh_v2Rel, rv2, p), 1e-10);
 							if (barycentric.isValid && barycentric.u >= 0 && barycentric.v >= 0 && barycentric.w >= 0) {
-								castSphereVsTriangleMeshAddHit(collector, settings, meshShape, subShapeIdA, subShapeIdB, subShapeIdBitsB, start, posB, m0, m1, m2, m4, m5, m6, m8, m9, m10, rv0, rv1, rv2, backFacing, triangleNormal, 7, triangleIndex, planeIntersection, p, p, backFacing ? triangleNormal : negate(_castSphereVsTriangleMesh_interiorContactNormal, triangleNormal));
+								const contactNormal = backFacing ? triangleNormal : negate(_castSphereVsTriangleMesh_interiorContactNormal, triangleNormal);
+								castSphereVsTriangleMeshAddHit(collector, settings, meshShape, subShapeIdA, subShapeIdB, subShapeIdBitsB, state.hit, start, posB, m0, m1, m2, m4, m5, m6, m8, m9, m10, rv0, rv1, rv2, backFacing, triangleNormal, 7, triangleIndex, planeIntersection, p, p, contactNormal);
 								continue;
 							}
 						}
@@ -26823,53 +27048,44 @@ function castSphereVsTriangleMesh(collector, settings, shapeA, subShapeIdA, _sub
 					else if (backFacing) copy$9(contactNormal, triangleNormal);
 					else negate(contactNormal, triangleNormal);
 					const contactPointAB = add$3(_castSphereVsTriangleMesh_edgeVertexContactPoint, p, q);
-					castSphereVsTriangleMeshAddHit(collector, settings, meshShape, subShapeIdA, subShapeIdB, subShapeIdBitsB, start, posB, m0, m1, m2, m4, m5, m6, m8, m9, m10, rv0, rv1, rv2, backFacing, triangleNormal, triangleActiveEdges, triangleIndex, fraction, contactPointAB, contactPointAB, contactNormal);
+					castSphereVsTriangleMeshAddHit(collector, settings, meshShape, subShapeIdA, subShapeIdB, subShapeIdBitsB, state.hit, start, posB, m0, m1, m2, m4, m5, m6, m8, m9, m10, rv0, rv1, rv2, backFacing, triangleNormal, triangleActiveEdges, triangleIndex, fraction, contactPointAB, contactPointAB, contactNormal);
 				}
 			}
 		} else {
 			const leftOffset = nodeLeft(nodeOffset);
 			const rightOffset = nodeRight(buffer, nodeOffset);
-			expandedBounds[0] = buffer[leftOffset + 0] - walkRadiusX;
-			expandedBounds[1] = buffer[leftOffset + 1] - walkRadiusY;
-			expandedBounds[2] = buffer[leftOffset + 2] - walkRadiusZ;
-			expandedBounds[3] = buffer[leftOffset + 3] + walkRadiusX;
-			expandedBounds[4] = buffer[leftOffset + 4] + walkRadiusY;
-			expandedBounds[5] = buffer[leftOffset + 5] + walkRadiusZ;
-			const leftDist = rayDistanceToBox3(rayOriginX, rayOriginY, rayOriginZ, rayDirX, rayDirY, rayDirZ, rayLength, expandedBounds[0], expandedBounds[1], expandedBounds[2], expandedBounds[3], expandedBounds[4], expandedBounds[5]);
-			expandedBounds[0] = buffer[rightOffset + 0] - walkRadiusX;
-			expandedBounds[1] = buffer[rightOffset + 1] - walkRadiusY;
-			expandedBounds[2] = buffer[rightOffset + 2] - walkRadiusZ;
-			expandedBounds[3] = buffer[rightOffset + 3] + walkRadiusX;
-			expandedBounds[4] = buffer[rightOffset + 4] + walkRadiusY;
-			expandedBounds[5] = buffer[rightOffset + 5] + walkRadiusZ;
-			const rightDist = rayDistanceToBox3(rayOriginX, rayOriginY, rayOriginZ, rayDirX, rayDirY, rayDirZ, rayLength, expandedBounds[0], expandedBounds[1], expandedBounds[2], expandedBounds[3], expandedBounds[4], expandedBounds[5]);
+			setSweptBoxDistance(_castVsTriangleMesh_distances, 0, box, buffer, leftOffset);
+			setSweptBoxDistance(_castVsTriangleMesh_distances, 1, box, buffer, rightOffset);
+			const leftDist = _castVsTriangleMesh_distances[0];
+			const rightDist = _castVsTriangleMesh_distances[1];
 			const positiveEarlyOut = Math.max(FLT_MIN, collector.earlyOutFraction);
 			if (leftDist <= rightDist) {
 				if (rightDist < positiveEarlyOut) {
-					_castSphereVsTriangleMesh_stackNodes[stackSize] = rightOffset;
-					_castSphereVsTriangleMesh_stackDist[stackSize] = rightDist;
+					stackNodes[stackSize] = rightOffset;
+					stackDist[stackSize] = rightDist;
 					stackSize++;
 				}
 				if (leftDist < positiveEarlyOut) {
-					_castSphereVsTriangleMesh_stackNodes[stackSize] = leftOffset;
-					_castSphereVsTriangleMesh_stackDist[stackSize] = leftDist;
+					stackNodes[stackSize] = leftOffset;
+					stackDist[stackSize] = leftDist;
 					stackSize++;
 				}
 			} else {
 				if (leftDist < positiveEarlyOut) {
-					_castSphereVsTriangleMesh_stackNodes[stackSize] = leftOffset;
-					_castSphereVsTriangleMesh_stackDist[stackSize] = leftDist;
+					stackNodes[stackSize] = leftOffset;
+					stackDist[stackSize] = leftDist;
 					stackSize++;
 				}
 				if (rightDist < positiveEarlyOut) {
-					_castSphereVsTriangleMesh_stackNodes[stackSize] = rightOffset;
-					_castSphereVsTriangleMesh_stackDist[stackSize] = rightDist;
+					stackNodes[stackSize] = rightOffset;
+					stackDist[stackSize] = rightDist;
 					stackSize++;
 				}
 			}
 		}
 	}
 }
+const castSphereVsTriangleMesh = /* @__PURE__ */ placedCastFn(castSphereVsTriangleMeshPlaced);
 const castTriangleMeshVsSphere = /* @__PURE__ */ reversedCastShapeVsShape(castSphereVsTriangleMesh);
 //#endregion
 //#region src/register-all.ts
@@ -27954,7 +28170,7 @@ const ccdBodyVisitor = {
 		settings.collectFaces = true;
 		settings.collideOnlyWithActiveEdges = this.world.settings.narrowphase.collideOnlyWithActiveEdges;
 		copy$9(settings.activeEdgeMovementDirection, _ccd_relativeDisplacement);
-		castShapeVsShape$1(ccdCastShapeCollector, settings, this.bodyA.shape, EMPTY_SUB_SHAPE_ID, 0, this.bodyA.position[0], this.bodyA.position[1], this.bodyA.position[2], this.bodyA.quaternion[0], this.bodyA.quaternion[1], this.bodyA.quaternion[2], this.bodyA.quaternion[3], 1, 1, 1, _ccd_relativeDisplacement[0], _ccd_relativeDisplacement[1], _ccd_relativeDisplacement[2], bodyB.shape, EMPTY_SUB_SHAPE_ID, 0, bodyB.position[0], bodyB.position[1], bodyB.position[2], bodyB.quaternion[0], bodyB.quaternion[1], bodyB.quaternion[2], bodyB.quaternion[3], 1, 1, 1);
+		castPlaced(ccdCastShapeCollector, settings, this.bodyA.shape, bodyB.shape, _ccd_relativeDisplacement, placeBodies(this.bodyA, bodyB));
 		this.earlyOutFraction = Math.min(this.earlyOutFraction, ccdCastShapeCollector.earlyOutFraction);
 		ccdCastShapeCollector.reset();
 	}
@@ -28479,6 +28695,32 @@ function castAABB(world, collector, aabb, displacement, filter) {
 	CastVisitor.reset();
 }
 //#endregion
+//#region src/utils/sort-short-list.ts
+/** longer lists go to Array.sort */
+const MAX_INSERTION_SORTED = 32;
+/**
+* Stable in place sort of a list that is short nearly always, with the result of `list.sort(compare)`.
+*
+* For lists sorted on every step: Array.sort allocates its work lists on every call. `compare` should return whole numbers,
+* as v8 allocates a heap number for a fraction.
+*/
+function sortShortList(list, compare) {
+	const count = list.length;
+	if (count > MAX_INSERTION_SORTED) {
+		list.sort(compare);
+		return;
+	}
+	for (let i = 1; i < count; i++) {
+		const item = list[i];
+		let j = i - 1;
+		while (j >= 0 && compare(list[j], item) > 0) {
+			list[j + 1] = list[j];
+			j--;
+		}
+		list[j + 1] = item;
+	}
+}
+//#endregion
 //#region src/character/kcc.ts
 const ignoreSingleBodyChainedBodyFilterState = {
 	bodyId: -1,
@@ -28651,21 +28893,20 @@ function createListenerContactsPool(capacity = DEFAULT_LISTENER_CONTACTS_POOL_SI
 	for (let i = 0; i < capacity; i++) pool.free.push(createListenerContactValue());
 	return pool;
 }
-/** acquires an entry for (bodyId, subShapeId), resets it, and adds it to the live list */
-function acquireListenerContact(pool, bodyId, subShapeId) {
+/** takes an entry for (bodyId, subShapeId) from the free list and resets it. the caller puts it into one of the lists */
+function takeListenerContact(pool, bodyId, subShapeId) {
 	const value = pool.free.pop() ?? createListenerContactValue();
 	value.bodyId = bodyId;
 	value.subShapeId = subShapeId;
 	value.count = 0;
 	value.settings.canPushCharacter = true;
 	value.settings.canReceiveImpulses = true;
-	pool.live.push(value);
 	return value;
 }
 /** releases all live entries back to the free list */
 function releaseAllListenerContacts(pool) {
 	for (let i = 0; i < pool.live.length; i++) pool.free.push(pool.live[i]);
-	pool.live.length = 0;
+	clearArray(pool.live);
 }
 /** finds a live entry by full body id + sub-shape id, returns null if not found */
 function findListenerContact(pool, bodyId, subShapeId) {
@@ -28708,10 +28949,24 @@ function acquireContact(contacts) {
 	contacts.push(contact);
 	return contact;
 }
+/**
+* the body a hit is with. a body id is too large for v8's small integers, so passing one to a call that is not inlined
+* allocates, and in the collectors v8 has inlined as much as it allows
+*/
+function getHitBody(world, hit) {
+	return get$8(world, hit.bodyIdB);
+}
+/** the sub shape id of the material to look up, a list of one number */
+const _contactMaterial_subShapeId = [.5];
+/** the material of the sub shape a contact is with, whose id is not an argument for the same reason */
+function getContactMaterial(shape, contact) {
+	_contactMaterial_subShapeId[0] = contact.subShapeId;
+	return lookUpMaterial(shapeDefs[shape.type], shape, _contactMaterial_subShapeId);
+}
 /** releases all contacts back to the free list */
 function releaseAllContacts(contacts) {
 	for (let i = 0; i < contacts.length; i++) _contactsPool.push(contacts[i]);
-	contacts.length = 0;
+	clearArray(contacts);
 }
 /** releases a single contact at index back to free list (swap-remove for O(1)) */
 function releaseContact(contacts, index) {
@@ -28732,7 +28987,7 @@ function acquireConstraint(constraints) {
 /** releases all constraints back to the free list */
 function releaseAllConstraints(constraints) {
 	for (let i = 0; i < constraints.length; i++) _constraintsPool.push(constraints[i]);
-	constraints.length = 0;
+	clearArray(constraints);
 }
 /**
 * Creates a CharacterContact with default values.
@@ -28940,7 +29195,7 @@ const characterCollideCollector = {
 				return;
 			}
 		}
-		const body = get$8(this.world, hit.bodyIdB);
+		const body = getHitBody(this.world, hit);
 		if (!body) return;
 		const contact = acquireContact(contacts);
 		copy$9(contact.position, hit.pointB);
@@ -28948,7 +29203,7 @@ const characterCollideCollector = {
 			normalize$2(contact.contactNormal, hit.penetrationAxis);
 			negate(contact.contactNormal, contact.contactNormal);
 		} else set$7(contact.contactNormal, 0, 0, 0);
-		getSurfaceNormal$12(_surfaceNormal_temp, body, contact.position, hit.subShapeIdB);
+		getSurfaceNormal$11(_surfaceNormal_temp, body, contact.position, hit.subShapeIdB);
 		copy$9(contact.surfaceNormal, _surfaceNormal_temp);
 		if (dot$2(contact.contactNormal, contact.surfaceNormal) < BACK_FACE_FLIP_THRESHOLD) negate(contact.surfaceNormal, contact.surfaceNormal);
 		if (dot$2(contact.contactNormal, this.character.up) > dot$2(contact.surfaceNormal, this.character.up)) copy$9(contact.surfaceNormal, contact.contactNormal);
@@ -28956,7 +29211,7 @@ const characterCollideCollector = {
 		contact.fraction = 0;
 		contact.bodyId = hit.bodyIdB;
 		contact.subShapeId = hit.subShapeIdB;
-		contact.materialId = getShapeMaterial(body.shape, hit.subShapeIdB);
+		contact.materialId = getContactMaterial(body.shape, contact);
 		contact.motionType = body.motionType;
 		contact.isSensor = body.sensor;
 		let linearVelocity;
@@ -29014,28 +29269,29 @@ const characterCastCollector = /* @__PURE__ */ (() => ({
 	ignoreInitialOverlap: true,
 	addHit(hit) {
 		if (hit.status !== 1) return;
-		if (hit.fraction >= this.earlyOutFraction) return;
-		if (this.ignoreInitialOverlap && hit.fraction <= 0) return;
+		const fraction = hit.fraction;
+		if (fraction >= this.earlyOutFraction) return;
+		if (this.ignoreInitialOverlap && fraction <= 0) return;
 		if (dot$2(hit.normal, this.displacement) >= 0) return;
 		if (this.ignoredContacts) {
 			for (const ignored of this.ignoredContacts) if (ignored.bodyId === hit.bodyIdB && ignored.subShapeId === hit.subShapeIdB) return;
 		}
-		const body = get$8(this.world, hit.bodyIdB);
+		const body = getHitBody(this.world, hit);
 		if (!body) return;
 		if (body.sensor) return;
 		const contact = _castCollector_contact;
 		resetContact(contact);
 		copy$9(contact.position, hit.pointB);
 		copy$9(contact.contactNormal, hit.normal);
-		getSurfaceNormal$12(_surfaceNormal_temp, body, contact.position, hit.subShapeIdB);
+		getSurfaceNormal$11(_surfaceNormal_temp, body, contact.position, hit.subShapeIdB);
 		copy$9(contact.surfaceNormal, _surfaceNormal_temp);
 		if (dot$2(contact.contactNormal, contact.surfaceNormal) < BACK_FACE_FLIP_THRESHOLD) negate(contact.surfaceNormal, contact.surfaceNormal);
 		if (dot$2(contact.contactNormal, this.character.up) > dot$2(contact.surfaceNormal, this.character.up)) copy$9(contact.surfaceNormal, contact.contactNormal);
 		contact.distance = -hit.penetrationDepth;
-		contact.fraction = hit.fraction;
+		contact.fraction = fraction;
 		contact.bodyId = hit.bodyIdB;
 		contact.subShapeId = hit.subShapeIdB;
-		contact.materialId = getShapeMaterial(body.shape, hit.subShapeIdB);
+		contact.materialId = getContactMaterial(body.shape, contact);
 		contact.motionType = body.motionType;
 		contact.isSensor = body.sensor;
 		let linearVelocity;
@@ -29065,7 +29321,7 @@ const characterCastCollector = /* @__PURE__ */ (() => ({
 		if (contact.distance + dot$2(contact.contactNormal, this.displacement) < -this.character.collisionTolerance && validateContact(this.world, this.character, contact, this.listener)) {
 			copyCharacterContact(this.outContact, contact);
 			this.hasHit = true;
-			this.earlyOutFraction = hit.fraction;
+			this.earlyOutFraction = fraction;
 		}
 	},
 	addMiss() {},
@@ -29091,12 +29347,13 @@ const characterCastCollector = /* @__PURE__ */ (() => ({
 * Secondary: sort by subShapeId (lower first)
 */
 function compareContactsForDeterminism(a, b) {
-	if (a.bodyId !== b.bodyId) return a.bodyId - b.bodyId;
-	return a.subShapeId - b.subShapeId;
+	if (a.bodyId !== b.bodyId) return a.bodyId < b.bodyId ? -1 : 1;
+	if (a.subShapeId !== b.subShapeId) return a.subShapeId < b.subShapeId ? -1 : 1;
+	return 0;
 }
 /** sorts contacts for determinism, ensures identical ordering across frames/runs */
 function sortContacts(contacts) {
-	contacts.sort(compareContactsForDeterminism);
+	sortShortList(contacts, compareContactsForDeterminism);
 }
 const SCALE_V1 = /* @__PURE__ */ fromValues$2(1, 1, 1);
 /**
@@ -29242,8 +29499,7 @@ function validateMovement(out, world, character, position, displacement, filter,
 	ignoreSingleBodyChainedBodyFilterState.bodyId = character.innerRigidBodyId;
 	ignoreSingleBodyChainedBodyFilterState.innerBodyFilter = originalBodyFilter;
 	filter.bodyFilter = ignoreSingleBodyChainedBodyFilter;
-	const scale = fromValues$2(1, 1, 1);
-	castShape(world, characterCastCollector, _characterCastSettings, character.shape, _getContacts_shapePos, character.quaternion, scale, displacement, filter);
+	castShape(world, characterCastCollector, _characterCastSettings, character.shape, _getContacts_shapePos, character.quaternion, SCALE_V1, displacement, filter);
 	filter.bodyFilter = originalBodyFilter;
 	ignoreSingleBodyChainedBodyFilterState.bodyId = -1;
 	ignoreSingleBodyChainedBodyFilterState.innerBodyFilter = void 0;
@@ -29300,7 +29556,7 @@ function getFirstContactForSweep(out, world, character, position, displacement, 
 	ignoreSingleBodyChainedBodyFilterState.bodyId = character.innerRigidBodyId;
 	ignoreSingleBodyChainedBodyFilterState.innerBodyFilter = originalBodyFilter;
 	filter.bodyFilter = ignoreSingleBodyChainedBodyFilter;
-	castShape(world, characterCastCollector, _characterCastSettings, character.shape, _getContacts_shapePos, character.quaternion, _sweep_unitScale, displacement, filter);
+	castShape(world, characterCastCollector, _characterCastSettings, character.shape, _getContacts_shapePos, character.quaternion, SCALE_V1, displacement, filter);
 	filter.bodyFilter = originalBodyFilter;
 	ignoreSingleBodyChainedBodyFilterState.bodyId = -1;
 	ignoreSingleBodyChainedBodyFilterState.innerBodyFilter = void 0;
@@ -29308,7 +29564,6 @@ function getFirstContactForSweep(out, world, character, position, displacement, 
 	characterCastCollector.reset();
 	return hasHit;
 }
-const _sweep_unitScale = /* @__PURE__ */ fromValues$2(1, 1, 1);
 /**
 * Removes contacts with opposing penetration normals.
 * Prevents character from being stuck between two penetrating surfaces.
@@ -29323,7 +29578,7 @@ const _sweep_unitScale = /* @__PURE__ */ fromValues$2(1, 1, 1);
 * @param outIgnored array to receive ignored contacts
 */
 function removeConflictingContacts(contacts, characterPadding, outIgnored) {
-	outIgnored.length = 0;
+	clearArray(outIgnored);
 	const minRequiredPenetration = 1.25 * characterPadding;
 	const n = contacts.length;
 	for (let i = 0; i < n; i++) {
@@ -29454,6 +29709,8 @@ function applyImpulseToBody(world, character, contact, characterVelocity, deltaT
 	}
 	addImpulseAtPosition(world, body, _applyImpulse_worldImpulse, contact.position);
 }
+/** the first numPreviousConstraints of them count */
+const _solveConstraints_previousConstraints = [];
 const _solveConstraints_newVelocity = /* @__PURE__ */ create$47();
 const _solveConstraints_edgeDirection = /* @__PURE__ */ create$47();
 const _solveConstraints_lastVelocity = /* @__PURE__ */ create$47();
@@ -29492,9 +29749,9 @@ function calculateConstraintTOI(constraint, velocity, displacement, timeRemainin
 */
 function compareConstraints(a, b) {
 	if (a.toi <= 0 && b.toi <= 0) {
-		if (a.projectedVelocity !== b.projectedVelocity) return b.projectedVelocity - a.projectedVelocity;
+		if (a.projectedVelocity !== b.projectedVelocity) return b.projectedVelocity < a.projectedVelocity ? -1 : 1;
 	}
-	if (a.toi !== b.toi) return a.toi - b.toi;
+	if (a.toi !== b.toi) return a.toi < b.toi ? -1 : 1;
 	return b.contact.motionType - a.contact.motionType;
 }
 /**
@@ -29545,11 +29802,11 @@ function solveConstraints(world, character, velocity, deltaTime, timeRemaining, 
 		return timeRemaining;
 	}
 	copy$9(_solveConstraints_lastVelocity, velocity);
-	const previousConstraints = [];
+	let numPreviousConstraints = 0;
 	let timeSimulated = 0;
 	for (let iteration = 0; iteration < character.maxConstraintIterations; iteration++) {
 		for (const constraint of constraints) constraint.toi = calculateConstraintTOI(constraint, velocity, outDisplacement, timeRemaining);
-		constraints.sort(compareConstraints);
+		sortShortList(constraints, compareConstraints);
 		let activeConstraint = null;
 		let reachedGoal = false;
 		for (const constraint of constraints) {
@@ -29581,7 +29838,7 @@ function solveConstraints(world, character, velocity, deltaTime, timeRemaining, 
 		timeRemaining -= moveTime;
 		timeSimulated += moveTime;
 		if (timeRemaining < character.minTimeRemaining) break;
-		if (moveTime > 1e-4) previousConstraints.length = 0;
+		if (moveTime > 1e-4) numPreviousConstraints = 0;
 		if (activeConstraint.isSteepSlope) {
 			const dotUp = dot$2(activeConstraint.planeNormal, character.up);
 			scaleAndAdd(_solveConstraints_verticalPlaneNormal, activeConstraint.planeNormal, character.up, -dotUp);
@@ -29595,7 +29852,8 @@ function solveConstraints(world, character, velocity, deltaTime, timeRemaining, 
 		slideVelocityAlongPlane(_solveConstraints_newVelocity, velocity, activeConstraint);
 		let highestPenetration = 0;
 		let otherConstraint = null;
-		for (const prevConstraint of previousConstraints) {
+		for (let i = 0; i < numPreviousConstraints; i++) {
+			const prevConstraint = _solveConstraints_previousConstraints[i];
 			if (prevConstraint === activeConstraint) continue;
 			const penetration = dot$2(prevConstraint.linearVelocity, prevConstraint.planeNormal) - dot$2(_solveConstraints_newVelocity, prevConstraint.planeNormal);
 			if (penetration > highestPenetration) {
@@ -29618,7 +29876,7 @@ function solveConstraints(world, character, velocity, deltaTime, timeRemaining, 
 			if (body) listener.onContactSolve(character, body, activeConstraint.contact.subShapeId, activeConstraint.contact.position, activeConstraint.contact.contactNormal, activeConstraint.contact.linearVelocity, velocity, _solveConstraints_newVelocity);
 		}
 		copy$9(velocity, _solveConstraints_newVelocity);
-		previousConstraints.push(activeConstraint);
+		_solveConstraints_previousConstraints[numPreviousConstraints++] = activeConstraint;
 		if (activeConstraint.projectedVelocity < 1e-8 && squaredLength(velocity) < 1e-8) break;
 		if (squaredLength(activeConstraint.linearVelocity) >= 1e-8) copy$9(_solveConstraints_lastVelocity, activeConstraint.linearVelocity);
 		else if (dot$2(velocity, _solveConstraints_lastVelocity) < 0) break;
@@ -29675,10 +29933,7 @@ function updateSupportingContact(world, character, skipContactVelocityCheck, las
 			if (contact.surfaceNormal[0] * (character.linearVelocity[0] - contact.linearVelocity[0]) + contact.surfaceNormal[1] * (character.linearVelocity[1] - contact.linearVelocity[1]) + contact.surfaceNormal[2] * (character.linearVelocity[2] - contact.linearVelocity[2]) > 1e-4) continue;
 		}
 		if (validateContact(world, character, contact, listener)) {
-			contactAdded(world, character, contact, listener, {
-				canPushCharacter: true,
-				canReceiveImpulses: true
-			});
+			contactAdded(world, character, contact, listener);
 			contact.hadCollision = true;
 		} else contact.wasDiscarded = true;
 	}
@@ -29758,7 +30013,7 @@ function updateSupportingContact(world, character, skipContactVelocityCheck, las
 		for (let i = 0; i < contacts.length; i++) copyCharacterContact(acquireContact(_updateSupporting_probeContacts), contacts[i]);
 		determineConstraints(character, _updateSupporting_probeContacts, lastDeltaTime, _activeConstraints);
 		negate(_updateSupporting_downVelocity, character.up);
-		_updateSupporting_ignoredContacts.length = 0;
+		clearArray(_updateSupporting_ignoredContacts);
 		const timeSimulated = solveConstraints(world, character, _updateSupporting_downVelocity, 1, 1, void 0, _updateSupporting_displacement, _updateSupporting_ignoredContacts, _activeConstraints);
 		releaseAllConstraints(_activeConstraints);
 		releaseAllContacts(_updateSupporting_probeContacts);
@@ -29872,7 +30127,7 @@ function moveShape(world, character, position, velocity, deltaTime, filter, list
 		if (timeRemaining < character.minTimeRemaining) break;
 		getContactsAtPosition(world, character, position, _moveShape_movementDirection, filter, listener, outContacts);
 		const contacts = outContacts;
-		_moveShape_ignoredContacts.length = 0;
+		clearArray(_moveShape_ignoredContacts);
 		removeConflictingContacts(contacts, character.characterPadding, _moveShape_ignoredContacts);
 		determineConstraints(character, contacts, deltaTime, _activeConstraints);
 		let timeSimulated = solveConstraints(world, character, _moveShape_velocity, deltaTime, timeRemaining, listener, _moveShape_displacement, _moveShape_ignoredContacts, _activeConstraints);
@@ -29892,10 +30147,11 @@ function moveShape(world, character, position, velocity, deltaTime, filter, list
 * @param character the character controller
 */
 function resetContactTracking(character) {
+	const pool = character.listenerContacts;
 	const contacts = character.contacts;
 	for (let i = 0; i < contacts.length; i++) {
 		const contact = contacts[i];
-		if (contact.hadCollision) acquireListenerContact(character.listenerContacts, contact.bodyId, contact.subShapeId);
+		if (contact.hadCollision) pool.live.push(takeListenerContact(pool, contact.bodyId, contact.subShapeId));
 	}
 }
 const _validateContact_negatedNormal = /* @__PURE__ */ create$47();
@@ -29909,6 +30165,11 @@ function validateContact(world, character, contact, listener) {
 	if (!body) return true;
 	return listener.onContactValidate(character, body, contact.subShapeId, contact.position, negate(_validateContact_negatedNormal, contact.contactNormal));
 }
+/** what contactAdded returns without a listener */
+const DEFAULT_CONTACT_SETTINGS = {
+	canPushCharacter: true,
+	canReceiveImpulses: true
+};
 const _contactAdded_negatedNormal = /* @__PURE__ */ create$47();
 /**
 * Fires contact added or persisted callback based on tracking state.
@@ -29916,32 +30177,28 @@ const _contactAdded_negatedNormal = /* @__PURE__ */ create$47();
 * @param character the character controller
 * @param contact the contact being processed
 * @param listener optional listener for callbacks
-* @param ioSettings contact settings (modified by callback)
+* @returns contact settings as the callback left them, to be read right away: they belong to the tracked contact
 */
-function contactAdded(world, character, contact, listener, ioSettings) {
-	if (!listener) return;
-	const tracked = findListenerContact(character.listenerContacts, contact.bodyId, contact.subShapeId);
-	if (tracked) if (++tracked.count === 1) {
-		if (listener.onContactPersisted) {
-			const body = get$8(world, contact.bodyId);
-			if (body) listener.onContactPersisted(character, body, contact.subShapeId, contact.position, negate(_contactAdded_negatedNormal, contact.contactNormal), ioSettings);
-		}
-		tracked.settings.canPushCharacter = ioSettings.canPushCharacter;
-		tracked.settings.canReceiveImpulses = ioSettings.canReceiveImpulses;
-	} else {
-		ioSettings.canPushCharacter = tracked.settings.canPushCharacter;
-		ioSettings.canReceiveImpulses = tracked.settings.canReceiveImpulses;
+function contactAdded(world, character, contact, listener) {
+	if (!listener) return DEFAULT_CONTACT_SETTINGS;
+	const pool = character.listenerContacts;
+	const tracked = findListenerContact(pool, contact.bodyId, contact.subShapeId);
+	if (tracked && ++tracked.count !== 1) return tracked.settings;
+	const value = takeListenerContact(pool, contact.bodyId, contact.subShapeId);
+	const callback = tracked ? listener.onContactPersisted : listener.onContactAdded;
+	if (callback) {
+		const body = get$8(world, contact.bodyId);
+		if (body) callback.call(listener, character, body, contact.subShapeId, contact.position, negate(_contactAdded_negatedNormal, contact.contactNormal), value.settings);
 	}
-	else {
-		if (listener.onContactAdded) {
-			const body = get$8(world, contact.bodyId);
-			if (body) listener.onContactAdded(character, body, contact.subShapeId, contact.position, negate(_contactAdded_negatedNormal, contact.contactNormal), ioSettings);
-		}
-		const value = acquireListenerContact(character.listenerContacts, contact.bodyId, contact.subShapeId);
-		value.count = 1;
-		value.settings.canPushCharacter = ioSettings.canPushCharacter;
-		value.settings.canReceiveImpulses = ioSettings.canReceiveImpulses;
+	if (tracked) {
+		tracked.settings.canPushCharacter = value.settings.canPushCharacter;
+		tracked.settings.canReceiveImpulses = value.settings.canReceiveImpulses;
+		pool.free.push(value);
+		return tracked.settings;
 	}
+	value.count = 1;
+	pool.live.push(value);
+	return value.settings;
 }
 /**
 * Handles a contact during constraint solving.
@@ -29965,11 +30222,7 @@ function contactAdded(world, character, contact, listener, ioSettings) {
 function handleContact(world, character, contact, listener, characterVelocity, deltaTime) {
 	if (!validateContact(world, character, contact, listener)) return false;
 	contact.hadCollision = true;
-	const settings = {
-		canPushCharacter: true,
-		canReceiveImpulses: true
-	};
-	contactAdded(world, character, contact, listener, settings);
+	const settings = contactAdded(world, character, contact, listener);
 	contact.canPushCharacter = settings.canPushCharacter;
 	if (contact.isSensor) return false;
 	contact.canReceiveImpulses = settings.canReceiveImpulses;
@@ -30259,10 +30512,7 @@ const _moveToContact_movementDirection = /* @__PURE__ */ create$47();
 */
 function moveToContact(world, character, position, contact, filter, listener) {
 	setPosition(world, character, position);
-	contactAdded(world, character, contact, listener, {
-		canPushCharacter: true,
-		canReceiveImpulses: true
-	});
+	contactAdded(world, character, contact, listener);
 	if (squaredLength(character.linearVelocity) > 1e-12) normalize$2(_moveToContact_movementDirection, character.linearVelocity);
 	else zero$1(_moveToContact_movementDirection);
 	getContactsAtPosition(world, character, character.position, _moveToContact_movementDirection, filter, listener, character.contacts);
@@ -31586,6 +31836,6 @@ function joints(world, options) {
 	return finalizeLineBuffer(out);
 }
 //#endregion
-export { NONE_FLAG as $, addForce as $a, addAngularVelocity$1 as $c, createContactSettings as $i, copyCollidePointHit as $l, create$14 as $n, isValidConstraintPriority as $o, getTotalLambda as $r, enableCollision$1 as $s, nodeIntersectsBox as $t, setShape as A, collideShapeVsShape as Aa, readNodeAabb as Ac, get$6 as Ai, copyCollideShapeSettings as Al, create$10 as An, updateShape as Ao, setMaxFrictionForce as Ar, CACHE_STRIDE as As, isEdgeActive as At, createCastRayHit as Au, castAABB as B, createSimplex as Ba, disableObjectLayer as Bc, getTotalLambdaRotation$2 as Bi, computeMassProperties$12 as Bl, update$9 as Bn, create$33 as Bo, remove$3 as Br, getPairEdgeRecord as Bs, nodeChildStart as Bt, push as Bu, isSlopeTooSteep as C, createPenetrationDepth as Ca, intersectSphere$1 as Cc, def$17 as Ci, subAngularVelocityStep as Cl, def$7 as Cn, setMotionType as Co, getMaxFrictionForce as Cr, notifyBodyBoundsChanged as Cs, buildTriangleMesh as Ct, AllCastRayCollector as Cu, remove as D, castRayVsBody as Da, nodeLeft$1 as Dc, remove$6 as Di, ClosestCollideShapeCollector as Dl, def$8 as Dn, setTransform as Do, getTotalLambdaRotation as Dr, updateBody as Ds, nodeTriStart as Dt, copyCastRayHit as Du, refreshContacts as E, penetrationDepthStepGJK as Ea, nodeCount as Ec, getTotalLambdaRotation$1 as Ei, AnyCollideShapeCollector as El, create$9 as En, setQuaternion$1 as Eo, getTotalLambdaPositionLimits as Er, removeBody as Es, nodeTriCount as Et, ClosestCastRayCollector as Eu, AllBodyCastCollector as F, createGjkClosestPoints as Fa, copy$3 as Fc, def$19 as Fi, createDefaultCollideShapeSettings as Fl, create$11 as Fn, rotate as Fo, create$17 as Fr, bodiesHaveContact as Fs, create$3 as Ft, builder as Fu, collideSphere as G, create$30 as Ga, filterObjectLayer as Gc, castRay$2 as Gi, getShapeSupportingFace as Gl, update$10 as Gn, createConstraintIterationOverrides as Go, setTargetAngularVelocityCS$1 as Gr, pairEdgeKey as Gs, NODE_MAX_Z as Gt, MotionType as Gu, collideAABB as H, estimateCollisionResponse as Ha, enableBroadphaseLayer as Hc, setHalfConeAngle as Hi, defineShape as Hl, collideSphereVsBox as Hn, ConstraintSpace as Ho, setMaxFriction as Hr, init$7 as Hs, NODE_AXIS_OR_COUNT as Ht, INACTIVE_BODY_INDEX as Hu, AllBodyCollector as I, gjkCastRay as Ia, create$36 as Ic, get$7 as Ii, reversedCollideShapeVsShape as Il, def$9 as In, scale as Io, def$14 as Ir, bodyHasContacts as Is, def$2 as It, isEmpty as Iu, createAnyBodyCastCollector as J, reset$1 as Ja, setFromBody as Jc, collideShape as Ji, setShapeSupport as Jl, castRayVsConvex as Jn, destroyBodyConstraints as Jo, setTargetVelocityCS as Jr, addBroadphaseLayer$1 as Js, NODE_MIN_Z as Jt, DOF_TRANSLATION_ONLY as Ju, createAllBodyCastCollector as K, hasStiffness$1 as Ka, forWorld as Kc, castShape as Ki, getShapeSurfaceNormal as Kl, castConvexVsConvex as Kn, createConstraintSortFields as Ko, setTargetOrientationCS$1 as Kr, purgeBodyPairs as Ks, NODE_MIN_X as Kt, DOF_ALL as Ku, AnyBodyCastCollector as L, gjkCastShape as La, createEmpty as Lc, getCosHalfConeAngle as Li, DEFAULT_SHAPE_DENSITY as Ll, update$8 as Ln, scaleToMass as Lo, get$2 as Lr, emitWokenBodyPairs as Ls, update$2 as Lt, pop as Lu, update as M, InternalEdgeRemovingCollector as Ma, remove$10 as Mc, remove$7 as Mi, createAnyCollideShapeCollector as Ml, getCenterOfMassAndVolume as Mn, copy$2 as Mo, setTargetPosition as Mr, INVALID_PAIR_KEY as Ms, def$1 as Mt, createDefaultCastRaySettings as Mu, updateGroundVelocity as N, createGjkCastRayResult as Na, update$11 as Nc, setDistance as Ni, createClosestCollideShapeCollector as Nl, getNumVerticesUsed as Nn, create$32 as No, setTargetVelocity as Nr, RECORD_STRIDE as Ns, update$1 as Nt, EMPTY_SUB_SHAPE_ID as Nu, setPosition as O, castRayVsShape as Oa, nodeParent as Oc, create$23 as Oi, DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ as Ol, Result as On, updateAABB as Oo, remove$2 as Or, CACHE_DP as Os, stats as Ot, createAllCastRayCollector as Ou, walkStairs as P, createGjkCastShapeResult as Pa, walk as Pc, create$24 as Pi, createCollideShapeHit as Pl, initialize as Pn, reset$2 as Po, SixDOFAxis as Pr, addPairRecord as Ps, DEFAULT_STATIC_COMPOUND_OPTIONS as Pt, MAX_SUB_SHAPE_ID_BITS as Pu, ALL_FLAG as Q, addAngularVelocity as Qa, addAngularImpulse$1 as Qc, ContactValidateResult as Qi, AnyCollidePointCollector as Ql, getConvexMaterial as Qn, init$5 as Qo, get$3 as Qr, disableCollision$1 as Qs, nodeGetCenter as Qt, AnyBodyCollector as R, gjkClosestPoints as Ra, disableAllLayers as Rc, getHalfConeAngle as Ri, ShapeType as Rl, create$12 as Rn, setMassAndInertiaOfSolidBox as Ro, makeFixedAxis as Rr, findCollidingPairs as Rs, build$1 as Rt, popIndex as Ru, hasCollidedWith as S, PenetrationDepthStatus as Sa, intersectPoint$1 as Sc, create$22 as Si, setMassProperties as Sl, create$8 as Sn, setLinearVelocity as So, getCurrentPosition as Sr, intersectSphere as Ss, def as St, translateFace as Su, move as T, penetrationDepthStepEPA as Ta, nodeChanged as Tc, getTotalLambdaPosition$2 as Ti, AllCollideShapeCollector as Tl, SUPPORT_HILL_CLIMB_MIN_POINTS as Tn, setPosition$1 as To, getTotalLambdaPosition$1 as Tr, reinsertBody as Ts, build as Tt, CastRayStatus as Tu, collideOrientedBox as U, SpringMode as Ua, enableObjectLayer as Uc, registerConstraints as Ui, getShapeInnerRadius as Ul, create$13 as Un, addToList as Uo, setMotorState$1 as Ur, invalidateBodyCache as Us, NODE_MAX_X as Ut, sleep as Uu, castRay as V, createCollisionEstimationResult as Va, enableAllLayers as Vc, remove$8 as Vi, createSupportingFaceResult as Vl, castRayVsBox as Vn, def$20 as Vo, setLimitedAxis as Vr, getPairEdgeSide as Vs, stats$1 as Vt, pushIndex as Vu, collidePoint as W, copy$1 as Wa, filterBroadphaseLayer as Wc, registerShapes as Wi, getShapeMaterial as Wl, def$11 as Wn, constraintDefs as Wo, setRotationLimits as Wr, markMoved as Ws, NODE_MAX_Y as Wt, wake as Wu, createBodyCastHit as X, MassPropertiesOverride as Xa, MotionQuality as Xc, castShapeVsShape as Xi, transformScale as Xl, collideConvexVsConvexLocal as Xn, getConstraintIterationOverrides as Xo, create$18 as Xr, broadphaseLayerCollidesWithBroadphaseLayer as Xs, NODE_STRIDE as Xt, createAnyBodyCollector as Y, DEFAULT_RIGID_BODY_SETTINGS as Ya, shouldPairCollide as Yc, collideShapeWithInternalEdgeRemoval as Yi, shapeDefs as Yl, collideConvexVsConvex as Yn, ensurePool as Yo, setTranslationLimits as Yr, addObjectLayer$1 as Ys, NODE_RIGHT_OR_START as Yt, dof as Yu, createClosestBodyCastCollector as Z, addAngularImpulse as Za, STEP_STAMP_NONE as Zc, setCastShapeFn as Zi, AllCollidePointCollector as Zl, collidePointVsConvex as Zn, getConstraintSortFields as Zo, def$15 as Zr, create$34 as Zs, nodeGetBounds as Zt, add as _, setPolygonSupport as _a, castRay$4 as _c, reset as _i, moveKinematic$1 as _l, def$5 as _n, getVelocityAtPointCOM as _o, setTwistMinAngle as _r, castRay$3 as _s, registerAllConstraints as _t, cloneFace as _u, contacts as a, boxSupport as aa, destroyContact as ac, remove$5 as ai, addLinearVelocity$1 as al, nodeRight as an, bodiesShareConstraint as ao, getTotalLambdaSwingY as ar, setupVelocityConstraints as as, setFlags as at, AnyCastShapeCollector as au, createDefaultUpdateSettings as b, sphereSupport as ba, intersectAABBFatLeaves as bc, setTorqueLimit as bi, setAngularVelocity$1 as bl, def$6 as bn, remove$9 as bo, def$13 as br, intersectOrientedBox as bs, castRayVsTriangleMeshBody as bt, transformFaceWithMat4RotationTranslation as bu, createContactConstraintsOptions as c, createSupport as ca, findContactInPair as cc, setTargetAngle as ci, applyGyroscopicForce as cl, create$4 as cn, createGetLeafShapeResult as co, remove$1 as cr, sortConstraintIds as cs, addObjectLayer as ct, castShapeHitEarlyOutFraction as cu, createShapeOptions as d, pointSupport as da, getReadManifold as dc, copy as di, clampAngularVelocity as dl, create$5 as dn, getInverseInertia as do, setPlaneHalfConeAngle as dr, ConstraintType as ds, enableCollision as dt, createAnyCastShapeCollector as du, getWorldSpaceContactPointOnA as ea, objectLayerCollidesWithBroadphaseLayer as ec, remove$4 as ei, addAngularVelocityStep as el, nodeIntersectsBox3 as en, addForceAtPosition as eo, def$12 as er, makeConstraintBase as es, addFlag as et, createAllCollidePointCollector as eu, joints as f, setBoxSupport as fa, getWriteManifold as fc, create$20 as fi, clampLinearVelocity as fl, def$4 as fn, getLeafShape$5 as fo, setSwingMotorState as fr, MaterialCombineMode as fs, createWorld as ft, createCastShapeHit as fu, GroundState as g, setPointSupport as ga, castAABB$2 as gc, isVelocityMotor as gi, getWorldInverseInertia as gl, create$6 as gn, getVelocityAtPoint as go, setTwistMaxAngle as gr, castAABB$1 as gs, registerAll as gt, FACE_MAX_VERTICES as gu, DEFAULT_KCC_SETTINGS as h, setHullSupport as ha, bounds$1 as hc, isValid as hi, getInverseInertiaForRotation as hl, castConvexVsPlane as hn, getSurfaceNormal$12 as ho, setTargetOrientationCS as hr, bounds as hs, ALL_SHAPE_DEFS as ht, reversedCastShapeVsShape as hu, contactConstraints as i, SupportFunctionMode as ia, createContact as ic, getCurrentAngle as ii, addImpulseAtPosition$1 as il, nodeLeft as in, addTorque as io, getTotalLambdaPosition as ir, removeFromList as is, removeFlag as it, AllCastShapeCollector as iu, stickToFloor as j, collideShapeVsShapeWithInternalEdgeRemoval as ja, rebuild as jc, getTotalLambda$1 as ji, createAllCollideShapeCollector as jl, determineMaxError as jn, wakeInAABB as jo, setMotorState as jr, CACHE_VALID as js, create$2 as jt, createClosestCastRayCollector as ju, setQuaternion as k, collidePointVsShape as ka, nodeRight$1 as kc, def$18 as ki, copyCollideShapeHit as kl, containsFace as kn, updateCenterOfMassPosition as ko, setLimits as kr, CACHE_DR as ks, fixNormal as kt, createAnyCastRayCollector as ku, createContactsOptions as l, cylinderSupport as la, flipManifoldCache as lc, setTargetAngularVelocity as li, applyRotationDOFConstraint as ll, def$3 as ln, createGetSubShapeTransformedShapeResult as lo, setMaxFrictionTorque as lr, updateSleeping as ls, createWorldSettings as lt, copyCastShapeHit as lu, BackFaceMode as m, setCylinderSupport as ma, add$1 as mc, isPositionMotor as mi, decomposePrincipalMomentsOfInertia as ml, DEFAULT_PLANE_HALF_EXTENT as mn, getSubShapeTransformedShape$5 as mo, setTargetOrientationBS as mr, addBody as ms, ALL_CONSTRAINT_DEFS as mt, createDefaultCastShapeSettings as mu, bodies as n, SwingType as na, CachedManifoldFlags as nc, def$16 as ni, addForceAtPosition$1 as nl, nodeIsCloser as nn, addImpulseAtPosition as no, getRotationInConstraintSpace as nr, removeConstraintById as ns, doesNotHaveFlag as nt, createCollidePointHit as nu, createBodiesOptions as o, capsuleSupport as oa, destroyPairChain as oc, setLimits$1 as oi, addLinearVelocityStep as ol, nodeSplitAxis as on, clearForces as oo, getTotalLambdaSwingZ as or, solvePositionConstraintsForIsland$1 as os, toggleFlag as ot, CastShapeStatus as ou, shape as p, setCapsuleSupport as pa, init$8 as pc, hasStiffness as pi, create$40 as pl, update$4 as pn, getMaterial$7 as po, setTargetAngularVelocityCS as pr, combineMaterial as ps, updateWorld as pt, createClosestCastShapeCollector as pu, createAllBodyCollector as q, hasStiffnessOrDamping as qa, setAllEnabled as qc, collidePoint$2 as qi, setCollideShapeFn as ql, castConvexVsConvexLocal as qn, defineConstraint as qo, setTargetPositionCS as qr, setCache as qs, NODE_MIN_Y as qt, DOF_ROTATION_ONLY as qu, body as r, DEFAULT_CONVEX_RADIUS as ra, INVALID_CONTACT_KEY as rc, get$4 as ri, addImpulse$1 as rl, nodeIsLeaf as rn, addLinearVelocity as ro, getTotalLambdaMotor as rr, removeConstraintIdFromBody as rs, hasFlag as rt, createDefaultCollidePointSettings as ru, createBodyOptions as s, computeShrunkHullPoints as sa, destroyStaleContactsInPair as sc, setMotorState$2 as si, addTorque$1 as sl, collideSphereVsSphere as sn, create$31 as so, getTotalLambdaTwist as sr, solveVelocityConstraintsForIsland$1 as ss, addBroadphaseLayer as st, ClosestCastShapeCollector as su, BodyColorMode as t, getWorldSpaceContactPointOnB as ta, objectLayerCollidesWithObjectLayer as tc, create$19 as ti, addForce$1 as tl, nodeIntersectsRay as tn, addImpulse as to, get as tr, registerConstraintDef as ts, createFlags as tt, createAnyCollidePointCollector as tu, createJointsOptions as u, hullSupport as ua, flushPendingContactRemoved as uc, MotorState as ui, applyTranslationDOFConstraint as ul, update$3 as un, get$8 as uo, setNormalHalfConeAngle as ur, warmStartVelocityConstraints$1 as us, disableCollision as ut, createAllCastShapeCollector as uu, canWalkStairs as v, setSphereSupport as va, create$35 as vc, setForceLimit as vi, multiplyWorldSpaceInverseInertiaByVector as vl, update$5 as vn, iterate as vo, setTwistMotorState as vr, init$6 as vs, registerAllShapes as vt, createFace$1 as vu, isSupported as w, penetrationCastShape as wa, nodeBodyIndex as wc, get$5 as wi, subLinearVelocityStep as wl, update$7 as wn, setObjectLayer as wo, getTotalLambdaMotor$1 as wr, optimize as ws, BvhSplitStrategy as wt, AnyCastRayCollector as wu, getCenterOfMassTransform as x, triangleSupport as xa, intersectOrientedBox$1 as xc, setTorqueLimits as xi, setLinearVelocity$1 as xl, update$6 as xn, setAngularVelocity as xo, get$1 as xr, intersectPoint as xs, create$1 as xt, transformFaceWithMat4Scale as xu, create as y, setTriangleSupport as ya, intersectAABB$1 as yc, setForceLimits as yi, scaleToMass$1 as yl, create$7 as yn, moveKinematic as yo, create$15 as yr, intersectAABB as ys, DEFAULT_TRIANGLE_MESH_OPTIONS as yt, isScaleInsideOut as yu, ClosestBodyCastCollector as z, copySimplex as za, disableBroadphaseLayer as zc, getTotalLambdaPosition$3 as zi, collisionDispatch as zl, def$10 as zn, translate as zo, makeFreeAxis as zr, findPairRecord as zs, nodeChildCount as zt, popResult as zu };
+export { NONE_FLAG as $, addForce as $a, addAngularVelocity$1 as $c, createContactSettings as $i, copyCollidePointHit as $l, create$14 as $n, isValidConstraintPriority as $o, getTotalLambda as $r, enableCollision$1 as $s, nodeIntersectsBox as $t, setShape as A, collideShapeVsShape as Aa, readNodeAabb as Ac, get$6 as Ai, copyCollideShapeSettings as Al, create$10 as An, updateShape as Ao, setMaxFrictionForce as Ar, CACHE_STRIDE as As, isEdgeActive as At, createCastRayHit as Au, castAABB as B, createSimplex as Ba, disableObjectLayer as Bc, getTotalLambdaRotation$2 as Bi, computeMassProperties$12 as Bl, update$9 as Bn, create$33 as Bo, remove$3 as Br, getPairEdgeRecord as Bs, nodeChildStart as Bt, push as Bu, isSlopeTooSteep as C, createPenetrationDepth as Ca, intersectSphere$1 as Cc, def$17 as Ci, subAngularVelocityStep as Cl, def$7 as Cn, setMotionType as Co, getMaxFrictionForce as Cr, notifyBodyBoundsChanged as Cs, buildTriangleMesh as Ct, AllCastRayCollector as Cu, remove as D, castRayVsBody as Da, nodeLeft$1 as Dc, remove$6 as Di, ClosestCollideShapeCollector as Dl, def$8 as Dn, setTransform as Do, getTotalLambdaRotation as Dr, updateBody as Ds, nodeTriStart as Dt, copyCastRayHit as Du, refreshContacts as E, penetrationDepthStepGJK as Ea, nodeCount as Ec, getTotalLambdaRotation$1 as Ei, AnyCollideShapeCollector as El, create$9 as En, setQuaternion$1 as Eo, getTotalLambdaPositionLimits as Er, removeBody as Es, nodeTriCount as Et, ClosestCastRayCollector as Eu, AllBodyCastCollector as F, createGjkClosestPoints as Fa, copy$3 as Fc, def$19 as Fi, createDefaultCollideShapeSettings as Fl, create$11 as Fn, rotate as Fo, create$17 as Fr, bodiesHaveContact as Fs, create$3 as Ft, builder as Fu, collideSphere as G, create$30 as Ga, filterObjectLayer as Gc, castRay$2 as Gi, getShapeSupportingFace as Gl, update$10 as Gn, createConstraintIterationOverrides as Go, setTargetAngularVelocityCS$1 as Gr, pairEdgeKey as Gs, NODE_MAX_Z as Gt, MotionType as Gu, collideAABB as H, estimateCollisionResponse as Ha, enableBroadphaseLayer as Hc, setHalfConeAngle as Hi, defineShape as Hl, collideSphereVsBox as Hn, ConstraintSpace as Ho, setMaxFriction as Hr, init$7 as Hs, NODE_AXIS_OR_COUNT as Ht, INACTIVE_BODY_INDEX as Hu, AllBodyCollector as I, gjkCastRay as Ia, create$36 as Ic, get$7 as Ii, reversedCollideShapeVsShape as Il, def$9 as In, scale as Io, def$14 as Ir, bodyHasContacts as Is, def$2 as It, isEmpty as Iu, createAnyBodyCastCollector as J, reset$1 as Ja, setFromBody as Jc, collideShape as Ji, setShapeSupport as Jl, castRayVsConvex as Jn, destroyBodyConstraints as Jo, setTargetVelocityCS as Jr, addBroadphaseLayer$1 as Js, NODE_MIN_Z as Jt, DOF_TRANSLATION_ONLY as Ju, createAllBodyCastCollector as K, hasStiffness$1 as Ka, forWorld as Kc, castShape as Ki, getShapeSurfaceNormal as Kl, castConvexVsConvex as Kn, createConstraintSortFields as Ko, setTargetOrientationCS$1 as Kr, purgeBodyPairs as Ks, NODE_MIN_X as Kt, DOF_ALL as Ku, AnyBodyCastCollector as L, gjkCastShape as La, createEmpty as Lc, getCosHalfConeAngle as Li, DEFAULT_SHAPE_DENSITY as Ll, update$8 as Ln, scaleToMass as Lo, get$2 as Lr, emitWokenBodyPairs as Ls, update$2 as Lt, pop as Lu, update as M, InternalEdgeRemovingCollector as Ma, remove$10 as Mc, remove$7 as Mi, createAnyCollideShapeCollector as Ml, getCenterOfMassAndVolume as Mn, copy$2 as Mo, setTargetPosition as Mr, INVALID_PAIR_KEY as Ms, def$1 as Mt, createDefaultCastRaySettings as Mu, updateGroundVelocity as N, createGjkCastRayResult as Na, update$11 as Nc, setDistance as Ni, createClosestCollideShapeCollector as Nl, getNumVerticesUsed as Nn, create$32 as No, setTargetVelocity as Nr, RECORD_STRIDE as Ns, update$1 as Nt, EMPTY_SUB_SHAPE_ID as Nu, setPosition as O, castRayVsShape as Oa, nodeParent as Oc, create$23 as Oi, DEFAULT_INTERNAL_EDGE_REMOVAL_VERTEX_TOLERANCE_SQ as Ol, Result as On, updateAABB as Oo, remove$2 as Or, CACHE_DP as Os, stats as Ot, createAllCastRayCollector as Ou, walkStairs as P, createGjkCastShapeResult as Pa, walk as Pc, create$24 as Pi, createCollideShapeHit as Pl, initialize as Pn, reset$2 as Po, SixDOFAxis as Pr, addPairRecord as Ps, DEFAULT_STATIC_COMPOUND_OPTIONS as Pt, MAX_SUB_SHAPE_ID_BITS as Pu, ALL_FLAG as Q, addAngularVelocity as Qa, addAngularImpulse$1 as Qc, ContactValidateResult as Qi, AnyCollidePointCollector as Ql, getConvexMaterial as Qn, init$5 as Qo, get$3 as Qr, disableCollision$1 as Qs, nodeGetCenter as Qt, AnyBodyCollector as R, gjkClosestPoints as Ra, disableAllLayers as Rc, getHalfConeAngle as Ri, ShapeType as Rl, create$12 as Rn, setMassAndInertiaOfSolidBox as Ro, makeFixedAxis as Rr, findCollidingPairs as Rs, build$1 as Rt, popIndex as Ru, hasCollidedWith as S, PenetrationDepthStatus as Sa, intersectPoint$1 as Sc, create$22 as Si, setMassProperties as Sl, create$8 as Sn, setLinearVelocity as So, getCurrentPosition as Sr, intersectSphere as Ss, def as St, translateFace as Su, move as T, penetrationDepthStepEPA as Ta, nodeChanged as Tc, getTotalLambdaPosition$2 as Ti, AllCollideShapeCollector as Tl, SUPPORT_HILL_CLIMB_MIN_POINTS as Tn, setPosition$1 as To, getTotalLambdaPosition$1 as Tr, reinsertBody as Ts, build as Tt, CastRayStatus as Tu, collideOrientedBox as U, SpringMode as Ua, enableObjectLayer as Uc, registerConstraints as Ui, getShapeInnerRadius as Ul, create$13 as Un, addToList as Uo, setMotorState$1 as Ur, invalidateBodyCache as Us, NODE_MAX_X as Ut, sleep as Uu, castRay as V, createCollisionEstimationResult as Va, enableAllLayers as Vc, remove$8 as Vi, createSupportingFaceResult as Vl, castRayVsBox as Vn, def$20 as Vo, setLimitedAxis as Vr, getPairEdgeSide as Vs, stats$1 as Vt, pushIndex as Vu, collidePoint as W, copy$1 as Wa, filterBroadphaseLayer as Wc, registerShapes as Wi, getShapeMaterial as Wl, def$11 as Wn, constraintDefs as Wo, setRotationLimits as Wr, markMoved as Ws, NODE_MAX_Y as Wt, wake as Wu, createBodyCastHit as X, MassPropertiesOverride as Xa, MotionQuality as Xc, castShapeVsShape as Xi, transformScale as Xl, collideConvexVsConvexLocal as Xn, getConstraintIterationOverrides as Xo, create$18 as Xr, broadphaseLayerCollidesWithBroadphaseLayer as Xs, NODE_STRIDE as Xt, createAnyBodyCollector as Y, DEFAULT_RIGID_BODY_SETTINGS as Ya, shouldPairCollide as Yc, collideShapeWithInternalEdgeRemoval as Yi, shapeDefs as Yl, collideConvexVsConvex as Yn, ensurePool as Yo, setTranslationLimits as Yr, addObjectLayer$1 as Ys, NODE_RIGHT_OR_START as Yt, dof as Yu, createClosestBodyCastCollector as Z, addAngularImpulse as Za, STEP_STAMP_NONE as Zc, setCastShapeFn as Zi, AllCollidePointCollector as Zl, collidePointVsConvex as Zn, getConstraintSortFields as Zo, def$15 as Zr, create$34 as Zs, nodeGetBounds as Zt, add as _, setPolygonSupport as _a, castRay$4 as _c, reset as _i, moveKinematic$1 as _l, def$5 as _n, getVelocityAtPointCOM as _o, setTwistMinAngle as _r, castRay$3 as _s, registerAllConstraints as _t, cloneFace as _u, contacts as a, boxSupport as aa, destroyContact as ac, remove$5 as ai, addLinearVelocity$1 as al, nodeRight as an, bodiesShareConstraint as ao, getTotalLambdaSwingY as ar, setupVelocityConstraints as as, setFlags as at, AnyCastShapeCollector as au, createDefaultUpdateSettings as b, sphereSupport as ba, intersectAABBFatLeaves as bc, setTorqueLimit as bi, setAngularVelocity$1 as bl, def$6 as bn, remove$9 as bo, def$13 as br, intersectOrientedBox as bs, castRayVsTriangleMeshBody as bt, transformFaceWithMat4RotationTranslation as bu, createContactConstraintsOptions as c, createSupport as ca, findContactInPair as cc, setTargetAngle as ci, applyGyroscopicForce as cl, create$4 as cn, createGetLeafShapeResult as co, remove$1 as cr, sortConstraintIds as cs, addObjectLayer as ct, castShapeHitEarlyOutFraction as cu, createShapeOptions as d, pointSupport as da, getReadManifold as dc, copy as di, clampAngularVelocity as dl, create$5 as dn, getInverseInertia as do, setPlaneHalfConeAngle as dr, ConstraintType as ds, enableCollision as dt, createAnyCastShapeCollector as du, getWorldSpaceContactPointOnA as ea, objectLayerCollidesWithBroadphaseLayer as ec, remove$4 as ei, addAngularVelocityStep as el, nodeIntersectsBox3 as en, addForceAtPosition as eo, def$12 as er, makeConstraintBase as es, addFlag as et, createAllCollidePointCollector as eu, joints as f, setBoxSupport as fa, getWriteManifold as fc, create$20 as fi, clampLinearVelocity as fl, def$4 as fn, getLeafShape$5 as fo, setSwingMotorState as fr, MaterialCombineMode as fs, createWorld as ft, createCastShapeHit as fu, GroundState as g, setPointSupport as ga, castAABB$2 as gc, isVelocityMotor as gi, getWorldInverseInertia as gl, create$6 as gn, getVelocityAtPoint as go, setTwistMaxAngle as gr, castAABB$1 as gs, registerAll as gt, FACE_MAX_VERTICES as gu, DEFAULT_KCC_SETTINGS as h, setHullSupport as ha, bounds$1 as hc, isValid as hi, getInverseInertiaForRotation as hl, castConvexVsPlane as hn, getSurfaceNormal$11 as ho, setTargetOrientationCS as hr, bounds as hs, ALL_SHAPE_DEFS as ht, reversedCastShapeVsShape as hu, contactConstraints as i, SupportFunctionMode as ia, createContact as ic, getCurrentAngle as ii, addImpulseAtPosition$1 as il, nodeLeft as in, addTorque as io, getTotalLambdaPosition as ir, removeFromList as is, removeFlag as it, AllCastShapeCollector as iu, stickToFloor as j, collideShapeVsShapeWithInternalEdgeRemoval as ja, rebuild as jc, getTotalLambda$1 as ji, createAllCollideShapeCollector as jl, determineMaxError as jn, wakeInAABB as jo, setMotorState as jr, CACHE_VALID as js, create$2 as jt, createClosestCastRayCollector as ju, setQuaternion as k, collidePointVsShape as ka, nodeRight$1 as kc, def$18 as ki, copyCollideShapeHit as kl, containsFace as kn, updateCenterOfMassPosition as ko, setLimits as kr, CACHE_DR as ks, fixNormal as kt, createAnyCastRayCollector as ku, createContactsOptions as l, cylinderSupport as la, flipManifoldCache as lc, setTargetAngularVelocity as li, applyRotationDOFConstraint as ll, def$3 as ln, createGetSubShapeTransformedShapeResult as lo, setMaxFrictionTorque as lr, updateSleeping as ls, createWorldSettings as lt, copyCastShapeHit as lu, BackFaceMode as m, setCylinderSupport as ma, add$1 as mc, isPositionMotor as mi, decomposePrincipalMomentsOfInertia as ml, DEFAULT_PLANE_HALF_EXTENT as mn, getSubShapeTransformedShape$5 as mo, setTargetOrientationBS as mr, addBody as ms, ALL_CONSTRAINT_DEFS as mt, createDefaultCastShapeSettings as mu, bodies as n, SwingType as na, CachedManifoldFlags as nc, def$16 as ni, addForceAtPosition$1 as nl, nodeIsCloser as nn, addImpulseAtPosition as no, getRotationInConstraintSpace as nr, removeConstraintById as ns, doesNotHaveFlag as nt, createCollidePointHit as nu, createBodiesOptions as o, capsuleSupport as oa, destroyPairChain as oc, setLimits$1 as oi, addLinearVelocityStep as ol, nodeSplitAxis as on, clearForces as oo, getTotalLambdaSwingZ as or, solvePositionConstraintsForIsland$1 as os, toggleFlag as ot, CastShapeStatus as ou, shape as p, setCapsuleSupport as pa, init$8 as pc, hasStiffness as pi, create$40 as pl, update$4 as pn, getMaterial$6 as po, setTargetAngularVelocityCS as pr, combineMaterial as ps, updateWorld as pt, createClosestCastShapeCollector as pu, createAllBodyCollector as q, hasStiffnessOrDamping as qa, setAllEnabled as qc, collidePoint$2 as qi, setCollideShapeFn as ql, castConvexVsConvexLocal as qn, defineConstraint as qo, setTargetPositionCS as qr, setCache as qs, NODE_MIN_Y as qt, DOF_ROTATION_ONLY as qu, body as r, DEFAULT_CONVEX_RADIUS as ra, INVALID_CONTACT_KEY as rc, get$4 as ri, addImpulse$1 as rl, nodeIsLeaf as rn, addLinearVelocity as ro, getTotalLambdaMotor as rr, removeConstraintIdFromBody as rs, hasFlag as rt, createDefaultCollidePointSettings as ru, createBodyOptions as s, computeShrunkHullPoints as sa, destroyStaleContactsInPair as sc, setMotorState$2 as si, addTorque$1 as sl, collideSphereVsSphere as sn, create$31 as so, getTotalLambdaTwist as sr, solveVelocityConstraintsForIsland$1 as ss, addBroadphaseLayer as st, ClosestCastShapeCollector as su, BodyColorMode as t, getWorldSpaceContactPointOnB as ta, objectLayerCollidesWithObjectLayer as tc, create$19 as ti, addForce$1 as tl, nodeIntersectsRay as tn, addImpulse as to, get as tr, registerConstraintDef as ts, createFlags as tt, createAnyCollidePointCollector as tu, createJointsOptions as u, hullSupport as ua, flushPendingContactRemoved as uc, MotorState as ui, applyTranslationDOFConstraint as ul, update$3 as un, get$8 as uo, setNormalHalfConeAngle as ur, warmStartVelocityConstraints$1 as us, disableCollision as ut, createAllCastShapeCollector as uu, canWalkStairs as v, setSphereSupport as va, create$35 as vc, setForceLimit as vi, multiplyWorldSpaceInverseInertiaByVector as vl, update$5 as vn, iterate as vo, setTwistMotorState as vr, init$6 as vs, registerAllShapes as vt, createFace$1 as vu, isSupported as w, penetrationCastShape as wa, nodeBodyIndex as wc, get$5 as wi, subLinearVelocityStep as wl, update$7 as wn, setObjectLayer as wo, getTotalLambdaMotor$1 as wr, optimize as ws, BvhSplitStrategy as wt, AnyCastRayCollector as wu, getCenterOfMassTransform as x, triangleSupport as xa, intersectOrientedBox$1 as xc, setTorqueLimits as xi, setLinearVelocity$1 as xl, update$6 as xn, setAngularVelocity as xo, get$1 as xr, intersectPoint as xs, create$1 as xt, transformFaceWithMat4Scale as xu, create as y, setTriangleSupport as ya, intersectAABB$1 as yc, setForceLimits as yi, scaleToMass$1 as yl, create$7 as yn, moveKinematic as yo, create$15 as yr, intersectAABB as ys, DEFAULT_TRIANGLE_MESH_OPTIONS as yt, isScaleInsideOut as yu, ClosestBodyCastCollector as z, copySimplex as za, disableBroadphaseLayer as zc, getTotalLambdaPosition$3 as zi, collisionDispatch as zl, def$10 as zn, translate as zo, makeFreeAxis as zr, findPairRecord as zs, nodeChildCount as zt, popResult as zu };
 
 //# sourceMappingURL=crashcat.js.map
