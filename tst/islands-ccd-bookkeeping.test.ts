@@ -94,4 +94,41 @@ describe('per-body island and ccd bookkeeping', () => {
         expect(bystander.ccdBodyIndex).toBe(-1);
         expect(wall.ccdBodyIndex).toBe(-1);
     });
+
+    it('a contact callback sees no ccd records of the step before', () => {
+        const { world, layers } = createTestWorld();
+        rigidBody.create(world, {
+            shape: box.create({ halfExtents: vec3.fromValues(5, 1, 5) }),
+            objectLayer: layers.OBJECT_LAYER_NOT_MOVING,
+            motionType: MotionType.STATIC,
+            position: vec3.fromValues(0, -1, 0),
+        });
+
+        // one rests on the ground, the other keeps falling fast enough for ccd
+        rigidBody.create(world, {
+            shape: sphere.create({ radius: 0.3 }),
+            objectLayer: layers.OBJECT_LAYER_MOVING,
+            motionType: MotionType.DYNAMIC,
+            position: vec3.fromValues(0, 0.29, 0),
+        });
+        const bullet = rigidBody.create(world, {
+            shape: sphere.create({ radius: 0.1 }),
+            objectLayer: layers.OBJECT_LAYER_MOVING,
+            motionType: MotionType.DYNAMIC,
+            motionQuality: MotionQuality.LINEAR_CAST,
+            position: vec3.fromValues(20, 0, 0),
+        });
+        rigidBody.setLinearVelocity(world, bullet, vec3.fromValues(200, 0, 0));
+
+        const seen: number[] = [];
+        const see = () => {
+            seen.push(world.ccd.ccdBodies.length, world.ccd.order.length);
+        };
+        for (let step = 0; step < 3; step++) {
+            updateWorld(world, { onContactAdded: see, onContactPersisted: see }, 1 / 60);
+            expect(world.ccd.ccdBodies.length).toBe(1);
+            expect(world.ccd.order).toEqual([0]);
+        }
+        expect(seen).toEqual([0, 0, 0, 0, 0, 0]);
+    });
 });
