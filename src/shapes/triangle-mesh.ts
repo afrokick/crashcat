@@ -1072,7 +1072,7 @@ function castConvexVsTriangleMesh(
                     getShapeSupportingFace(
                         _castConvexVsTriangleMesh_castShapeHit.faceA,
                         shapeA,
-                        subShapeIdA,
+                        EMPTY_SUB_SHAPE_ID,
                         normalInA,
                         _castConvexVsTriangleMesh_AtoWorldAtContact,
                         _castConvexVsTriangleMesh_scaleA,
@@ -1273,7 +1273,7 @@ function setConvexVsTriangleFaceA(shapeA: Shape, faceDirection: Vec3): void {
     getShapeSupportingFace(
         _collideConvexVsTriangleMesh_collideShapeHit.faceA,
         shapeA,
-        _collideConvexVsTriangleMesh_collideShapeHit.subShapeIdA,
+        EMPTY_SUB_SHAPE_ID,
         faceDirection,
         _collideConvexVsTriangleMesh_mat4_AtoWorld,
         _collideConvexVsTriangleMesh_scaleA,

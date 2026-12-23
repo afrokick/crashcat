@@ -566,7 +566,7 @@ function collideConvexVsPlanePlaced(
             getShapeSupportingFace(
                 _collideConvexVsPlane_hit.faceA,
                 shapeA,
-                subShapeIdA,
+                EMPTY_SUB_SHAPE_ID,
                 normal, // direction in local space
                 _collideConvexVsPlane_convexToWorld,
                 _collideConvexVsPlane_scaleA,
@@ -853,7 +853,7 @@ export function castConvexVsPlane(
         getShapeSupportingFace(
             _castConvexVsPlane_hit.faceA,
             shapeA,
-            subShapeIdA,
+            EMPTY_SUB_SHAPE_ID,
             normalInConvexSpace,
             _castConvexVsPlane_shapeToWorld,
             _castConvexVsPlane_scaleA,

@@ -370,7 +370,7 @@ function collideSphereVsBoxPlaced(
         getShapeSupportingFace(
             hit.faceB,
             boxShape,
-            subShapeIdB,
+            subShape.EMPTY_SUB_SHAPE_ID,
             _collideSphereVsBox_faceDirection,
             _collideSphereVsBox_boxToWorld,
             _collideSphereVsBox_boxScale,

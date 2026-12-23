@@ -471,7 +471,7 @@ function collideConvexInA(
         getShapeSupportingFace(
             _collideConvex_hit.faceA,
             shapeA,
-            _collideConvex_hit.subShapeIdA,
+            EMPTY_SUB_SHAPE_ID,
             _collideConvex_faceDirA,
             transformAInWorld,
             scaleA,
@@ -488,7 +488,7 @@ function collideConvexInA(
         getShapeSupportingFace(
             _collideConvex_hit.faceB,
             shapeB,
-            _collideConvex_hit.subShapeIdB,
+            EMPTY_SUB_SHAPE_ID,
             _collideConvex_faceDirB,
             _collideConvex_BtoWorld,
             scaleB,
@@ -705,7 +705,7 @@ export function castConvexVsConvexLocal(
         getShapeSupportingFace(
             _castConvex_castShapeHit.faceA,
             shapeA,
-            subShapeIdA,
+            EMPTY_SUB_SHAPE_ID,
             _castConvex_convexQueryNormal,
             _castConvex_AtoWorldAtContact,
             scaleA,
@@ -715,7 +715,7 @@ export function castConvexVsConvexLocal(
         getShapeSupportingFace(
             _castConvex_castShapeHit.faceB,
             shapeB,
-            subShapeIdB,
+            EMPTY_SUB_SHAPE_ID,
             _castConvex_gjkResult.separatingAxis,
             targetTransform,
             scaleB,

@@ -728,6 +728,18 @@ export function gjkCastRay(
     support: Support,
     maxLambda: number = 1.0,
 ): void {
+    // split for the same reason as gjkClosestPoints
+    _gjkCastRay_limits[0] = tolerance;
+    _gjkCastRay_limits[1] = maxLambda;
+    castRayVsSupport(out, rayOrigin, rayDirection, support);
+}
+
+/** tolerance and max lambda of a ray cast */
+const _gjkCastRay_limits: number[] = [0.5, 0.5];
+
+function castRayVsSupport(out: GjkCastRayResult, rayOrigin: Vec3, rayDirection: Vec3, support: Support): void {
+    const tolerance = _gjkCastRay_limits[0];
+    const maxLambda = _gjkCastRay_limits[1];
     const squaredTolerance = tolerance * tolerance;
 
     _simplex.size = 0;
